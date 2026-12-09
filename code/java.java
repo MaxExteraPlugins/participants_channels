@@ -106,6 +106,7 @@ public class Main {
     private static boolean paSetMediaCounterTextChecked = false;
     private static Field tabStripDelegateField;
     private static Field smlMediaPagesField;
+    private static Field mediaPageSelectedTypeField;
 
     private static final Set<Class<?>> hookedDelegateClasses = Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
 
@@ -126,6 +127,7 @@ public class Main {
         loadGlobalCache();
         try {
             unhooks.addAll(XposedBridge.hookAllMethods(SharedMediaLayout.class, "updateTabs", updateTabsHook));
+            unhooks.addAll(XposedBridge.hookAllMethods(SharedMediaLayout.class, "switchToCurrentSelectedMode", switchToCurrentSelectedModeHook));
             unhooks.addAll(XposedBridge.hookAllMethods(SharedMediaLayout.class, "getCurrentListView", getCurrentListViewHook));
         } catch (Throwable t) {
             Log.e(TAG, "Failed to hook SharedMediaLayout methods", t);
@@ -245,6 +247,29 @@ public class Main {
         }
         return sml.scrollSlidingTextTabStrip != null && sml.scrollSlidingTextTabStrip.getCurrentTabId() == TAB_ID;
     }
+
+    private static final XC_MethodHook switchToCurrentSelectedModeHook = new XC_MethodHook() {
+        @Override
+        public void beforeHookedMethod(MethodHookParam param) {
+            try {
+                SharedMediaLayout sml = (SharedMediaLayout) param.thisObject;
+                if (smlMediaPagesField == null) {
+                    smlMediaPagesField = SharedMediaLayout.class.getDeclaredField("mediaPages");
+                    smlMediaPagesField.setAccessible(true);
+                }
+                View[] pages = (View[]) smlMediaPagesField.get(sml);
+                if (pages != null && pages.length > 0 && pages[0] != null) {
+                    if (mediaPageSelectedTypeField == null) {
+                        mediaPageSelectedTypeField = SharedMediaLayout.MediaPage.class.getDeclaredField("selectedType");
+                        mediaPageSelectedTypeField.setAccessible(true);
+                    }
+                    if (mediaPageSelectedTypeField.getInt(pages[0]) == TAB_ID) {
+                        param.setResult(null);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+    };
 
     private static final XC_MethodHook getCurrentListViewHook = new XC_MethodHook() {
         @Override
