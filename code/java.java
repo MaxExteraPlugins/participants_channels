@@ -72,6 +72,7 @@ public class Main {
     private static final String TAG = "ParticipantsChannels";
     public static final int TAB_ID = 1077;
     private static final String PREFS_NAME = "participants_channels_prefs";
+    private static final int MAX_HISTORY_LIMIT = 2000;
 
     private static final List<XC_MethodHook.Unhook> unhooks = new ArrayList<>();
     private static volatile boolean loaded = false;
@@ -82,16 +83,30 @@ public class Main {
     private static volatile int historyLimit = 300;
     private static volatile String lang = "ru";
 
-    // Discovered channels per chat (dialogId -> list of entries)
-    private static final Map<Long, List<ChannelEntry>> chatChannels = new ConcurrentHashMap<>();
-    // Global user -> personal channel mapping cache
-    private static final Map<Long, Long> userChannelCache = new ConcurrentHashMap<>();
-    // In-memory negative cache with TTL (uid -> expireTimeMs)
-    private static final Map<Long, Long> noChannelUntil = new ConcurrentHashMap<>();
-    // Chats currently undergoing active scan
-    private static final Set<Long> scanningChats = Collections.newSetFromMap(new ConcurrentHashMap<Long, Boolean>());
-    // Scan timestamps to avoid scanning too frequently
-    private static final Map<Long, Long> lastScanTime = new ConcurrentHashMap<>();
+    // Discovered channels per (account, chat)
+    private static final Map<String, List<ChannelEntry>> chatChannels = new ConcurrentHashMap<>();
+    // Global (account, user) -> personal channel mapping cache
+    private static final Map<String, Long> userChannelCache = new ConcurrentHashMap<>();
+    // In-memory negative cache with TTL (account:uid -> expireTimeMs)
+    private static final Map<String, Long> noChannelUntil = new ConcurrentHashMap<>();
+    // Chats currently undergoing active scan (account:dialogId)
+    private static final Set<String> scanningChats = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    // Scan timestamps to avoid scanning too frequently (account:dialogId)
+    private static final Map<String, Long> lastScanTime = new ConcurrentHashMap<>();
+    // Channels already retried via TL_users_getFullUser (prevents infinite RPC recursion)
+    private static final Set<String> retriedFullUserChannels = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    // Debounced cache save runnables (account:dialogId)
+    private static final Map<String, Runnable> pendingCacheSaves = new ConcurrentHashMap<>();
+    // Chats whose disk cache has already been scheduled/loaded (account:dialogId)
+    private static final Set<String> loadedChatCaches = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+    private static String chatKey(int account, long dialogId) {
+        return account + ":" + dialogId;
+    }
+
+    private static String userKey(int account, long uid) {
+        return account + ":" + uid;
+    }
 
     // Weak map of attached custom views for each SharedMediaLayout
     private static final WeakHashMap<SharedMediaLayout, ChannelsLayout> layouts = new WeakHashMap<>();
@@ -102,6 +117,7 @@ public class Main {
     private static Field smlDialogIdField;
     private static Field smlProfileActivityField;
     private static Field paMediaCounterField;
+    private static boolean paMediaCounterFieldChecked = false;
     private static Method paSetMediaCounterTextMethod;
     private static boolean paSetMediaCounterTextChecked = false;
     private static Field tabStripDelegateField;
@@ -146,6 +162,7 @@ public class Main {
     }
 
     public static void unload() {
+        loaded = false;
         for (XC_MethodHook.Unhook unhook : unhooks) {
             try {
                 unhook.unhook();
@@ -153,6 +170,14 @@ public class Main {
         }
         unhooks.clear();
         hookedDelegateClasses.clear();
+        for (Runnable r : pendingCacheSaves.values()) {
+            try {
+                AndroidUtilities.cancelRunOnUIThread(r);
+            } catch (Throwable ignored) {}
+        }
+        pendingCacheSaves.clear();
+        retriedFullUserChannels.clear();
+        loadedChatCaches.clear();
         AndroidUtilities.runOnUIThread(new Runnable() {
             @Override
             public void run() {
@@ -168,13 +193,16 @@ public class Main {
                             unwrapDelegate(sml.scrollSlidingTextTabStrip);
                         }
                         showMediaPages(sml);
+                        try {
+                            sml.updateTabs(false);
+                        } catch (Throwable ignored) {}
                     }
                 }
                 layouts.clear();
+                smlToProfile.clear();
             }
         });
         saveGlobalCache();
-        loaded = false;
         Log.d(TAG, "Unloaded successfully");
     }
 
@@ -607,7 +635,7 @@ public class Main {
             listView.setOnItemClickListener(new RecyclerListView.OnItemClickListener() {
                 @Override
                 public void onItemClick(View view, int position) {
-                    List<ChannelEntry> list = chatChannels.get(ChannelsLayout.this.dialogId);
+                    List<ChannelEntry> list = chatChannels.get(chatKey(ChannelsLayout.this.account, ChannelsLayout.this.dialogId));
                     if (list == null || position < 0 || position >= list.size()) return;
                     ChannelEntry entry = list.get(position);
                     if (entry == null || entry.chat == null) return;
@@ -623,7 +651,7 @@ public class Main {
             listView.setOnItemLongClickListener(new RecyclerListView.OnItemLongClickListener() {
                 @Override
                 public boolean onItemClick(View view, int position) {
-                    List<ChannelEntry> list = chatChannels.get(ChannelsLayout.this.dialogId);
+                    List<ChannelEntry> list = chatChannels.get(chatKey(ChannelsLayout.this.account, ChannelsLayout.this.dialogId));
                     if (list == null || position < 0 || position >= list.size()) return false;
                     ChannelEntry entry = list.get(position);
                     if (entry == null || entry.ownerUids.isEmpty()) return false;
@@ -678,8 +706,9 @@ public class Main {
         }
 
         public void updateData() {
-            boolean scanning = scanningChats.contains(dialogId);
-            List<ChannelEntry> list = chatChannels.get(dialogId);
+            String key = chatKey(account, dialogId);
+            boolean scanning = scanningChats.contains(key);
+            List<ChannelEntry> list = chatChannels.get(key);
             int count = list != null ? list.size() : 0;
 
             if (scanning) {
@@ -711,6 +740,7 @@ public class Main {
 
     public static class ChannelsAdapter extends RecyclerListView.SelectionAdapter {
         private final ChannelsLayout layout;
+        private final Set<Long> loadingOwners = Collections.newSetFromMap(new ConcurrentHashMap<Long, Boolean>());
 
         public ChannelsAdapter(ChannelsLayout layout) {
             this.layout = layout;
@@ -723,7 +753,7 @@ public class Main {
 
         @Override
         public int getItemCount() {
-            List<ChannelEntry> list = chatChannels.get(layout.dialogId);
+            List<ChannelEntry> list = chatChannels.get(chatKey(layout.account, layout.dialogId));
             return list != null ? list.size() : 0;
         }
 
@@ -735,7 +765,7 @@ public class Main {
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            List<ChannelEntry> list = chatChannels.get(layout.dialogId);
+            List<ChannelEntry> list = chatChannels.get(chatKey(layout.account, layout.dialogId));
             if (list == null || position < 0 || position >= list.size()) return;
             ChannelEntry entry = list.get(position);
             if (entry == null || entry.chat == null) return;
@@ -751,15 +781,35 @@ public class Main {
             }
 
             if (!entry.ownerUids.isEmpty()) {
-                MessagesController mc = MessagesController.getInstance(layout.account);
+                final MessagesController mc = MessagesController.getInstance(layout.account);
                 if (entry.ownerUids.size() == 1) {
-                    long ownerUid = entry.ownerUids.get(0);
+                    final long ownerUid = entry.ownerUids.get(0);
                     TLRPC.User owner = mc.getUser(ownerUid);
-                    if (owner == null) {
-                        owner = MessagesStorage.getInstance(layout.account).getUser(ownerUid);
-                        if (owner != null) {
-                            mc.putUser(owner, true);
-                        }
+                    if (owner == null && loadingOwners.add(ownerUid)) {
+                        final int bindPos = position;
+                        final int acc = layout.account;
+                        scanExecutor.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    TLRPC.User u = MessagesStorage.getInstance(acc).getUser(ownerUid);
+                                    if (u != null) {
+                                        mc.putUser(u, true);
+                                        AndroidUtilities.runOnUIThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (!loaded) return;
+                                                if (bindPos >= 0 && bindPos < getItemCount()) {
+                                                    notifyItemChanged(bindPos);
+                                                } else {
+                                                    notifyDataSetChanged();
+                                                }
+                                            }
+                                        });
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
+                        });
                     }
                     String name = owner != null ? UserObject.getUserName(owner) : null;
                     if (!TextUtils.isEmpty(name)) {
@@ -780,11 +830,12 @@ public class Main {
     // ============================================================
 
     private static void ensureScanStarted(final long dialogId, final int account) {
-        loadChatCache(dialogId);
-        Long lastTime = lastScanTime.get(dialogId);
+        final String key = chatKey(account, dialogId);
+        loadChatCacheAsync(dialogId, account);
+        Long lastTime = lastScanTime.get(key);
         long now = SystemClock.elapsedRealtime();
         if (lastTime != null && (now - lastTime) < 180000) { // 3 minutes cache
-            List<ChannelEntry> list = chatChannels.get(dialogId);
+            List<ChannelEntry> list = chatChannels.get(key);
             if (list != null && !list.isEmpty()) {
                 boolean needsRefresh = false;
                 for (ChannelEntry e : list) {
@@ -804,28 +855,30 @@ public class Main {
             }
             return;
         }
-        if (scanningChats.contains(dialogId)) {
+        if (scanningChats.contains(key)) {
             return;
         }
         startScan(dialogId, account);
     }
 
     private static void startScan(final long dialogId, final int account) {
-        if (!scanningChats.add(dialogId)) return;
-        lastScanTime.put(dialogId, SystemClock.elapsedRealtime());
-        notifyChannelsUpdated(dialogId);
+        final String key = chatKey(account, dialogId);
+        if (!scanningChats.add(key)) return;
+        lastScanTime.put(key, SystemClock.elapsedRealtime());
+        notifyChannelsUpdated(dialogId, account);
 
         scanExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 try {
+                    loadChatCacheSync(dialogId, account);
                     doScan(dialogId, account);
                 } catch (Throwable t) {
                     Log.e(TAG, "Error in doScan for dialog " + dialogId, t);
                 } finally {
-                    scanningChats.remove(dialogId);
-                    notifyChannelsUpdated(dialogId);
-                    saveChatCache(dialogId);
+                    scanningChats.remove(key);
+                    notifyChannelsUpdated(dialogId, account);
+                    saveChatCache(dialogId, account);
                 }
             }
         });
@@ -987,7 +1040,7 @@ public class Main {
     }
 
     private static void refreshChannelsMetadata(final long dialogId, final int account) {
-        List<ChannelEntry> list = chatChannels.get(dialogId);
+        List<ChannelEntry> list = chatChannels.get(chatKey(account, dialogId));
         if (list == null || list.isEmpty() || !loaded) return;
 
         final MessagesController mc = MessagesController.getInstance(account);
@@ -1060,8 +1113,8 @@ public class Main {
 
             if (changed[0]) {
                 Collections.sort(list, (a, b) -> Integer.compare(b.subscribersCount, a.subscribersCount));
-                notifyChannelsUpdated(dialogId);
-                saveChatCache(dialogId);
+                notifyChannelsUpdated(dialogId, account);
+                scheduleSaveChatCache(dialogId, account);
             }
         }
 
@@ -1113,8 +1166,8 @@ public class Main {
 
             if (changed[0]) {
                 Collections.sort(list, (a, b) -> Integer.compare(b.subscribersCount, a.subscribersCount));
-                notifyChannelsUpdated(dialogId);
-                saveChatCache(dialogId);
+                notifyChannelsUpdated(dialogId, account);
+                scheduleSaveChatCache(dialogId, account);
             }
 
             try {
@@ -1128,10 +1181,10 @@ public class Main {
         TLRPC.Chat chat = mc.getChat(chatId);
         if (chat == null) return;
 
-        int remaining = Math.min(historyLimit, 2000);
+        int remaining = Math.min(historyLimit, MAX_HISTORY_LIMIT);
         int offsetId = 0;
 
-        while (remaining > 0) {
+        while (remaining > 0 && loaded) {
             int batch = Math.min(remaining, 100);
             TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
             if (ChatObject.isChannel(chat)) {
@@ -1207,18 +1260,19 @@ public class Main {
 
         for (Long uid : uids) {
             if (uid == null || uid <= 0) continue;
-            Long until = noChannelUntil.get(uid);
+            String uKey = userKey(account, uid);
+            Long until = noChannelUntil.get(uKey);
             if (until != null && now < until) continue;
 
             // In-memory check: bot, deleted, support
             TLRPC.User user = mc.getUser(uid);
             if (user != null && (user.bot || user.deleted || user.support)) {
-                noChannelUntil.put(uid, now + 86400_000L); // 24h for bots
+                noChannelUntil.put(uKey, now + 86400_000L); // 24h for bots
                 continue;
             }
 
             // In-memory userChannelCache
-            Long cachedChannelId = userChannelCache.get(uid);
+            Long cachedChannelId = userChannelCache.get(uKey);
             if (cachedChannelId != null) {
                 addDiscoveredChannel(dialogId, uid, cachedChannelId, account);
                 continue;
@@ -1228,10 +1282,10 @@ public class Main {
             TLRPC.UserFull uf = mc.getUserFull(uid);
             if (uf != null) {
                 if (uf.personal_channel_id > 0) {
-                    userChannelCache.put(uid, uf.personal_channel_id);
+                    userChannelCache.put(uKey, uf.personal_channel_id);
                     addDiscoveredChannel(dialogId, uid, uf.personal_channel_id, account);
                 } else {
-                    noChannelUntil.put(uid, now + 1800_000L); // 30m
+                    noChannelUntil.put(uKey, now + 1800_000L); // 30m
                 }
                 continue;
             }
@@ -1303,10 +1357,10 @@ public class Main {
                                 }
                                 long pcid = ufull.full_user != null ? ufull.full_user.personal_channel_id : 0;
                                 if (pcid > 0) {
-                                    userChannelCache.put(uid, pcid);
+                                    userChannelCache.put(userKey(account, uid), pcid);
                                     addDiscoveredChannel(dialogId, uid, pcid, account);
                                 } else {
-                                    noChannelUntil.put(uid, SystemClock.elapsedRealtime() + 1800_000L);
+                                    noChannelUntil.put(userKey(account, uid), SystemClock.elapsedRealtime() + 1800_000L);
                                 }
                             } else if (error != null) {
                                 String text = error.text != null ? error.text : "";
@@ -1346,10 +1400,11 @@ public class Main {
 
     private static synchronized void addDiscoveredChannel(final long dialogId, final long uid, final long channelId, final int account) {
         if (channelId == 0) return;
-        List<ChannelEntry> list = chatChannels.get(dialogId);
+        String key = chatKey(account, dialogId);
+        List<ChannelEntry> list = chatChannels.get(key);
         if (list == null) {
             list = new CopyOnWriteArrayList<>();
-            chatChannels.put(dialogId, list);
+            chatChannels.put(key, list);
         }
 
         final MessagesController mc = MessagesController.getInstance(account);
@@ -1380,8 +1435,8 @@ public class Main {
                     }
                 }
                 if (updated) {
-                    notifyChannelsUpdated(dialogId);
-                    saveChatCache(dialogId);
+                    notifyChannelsUpdated(dialogId, account);
+                    scheduleSaveChatCache(dialogId, account);
                 }
                 return;
             }
@@ -1390,7 +1445,10 @@ public class Main {
         TLRPC.Chat chat = freshChat;
 
         if (chat == null) {
-            // Channel not in memory or storage, request UserFull for uid to get channel object with access_hash
+            if (!loaded || !retriedFullUserChannels.add(account + ":" + channelId)) {
+                return;
+            }
+            // Channel not in memory or storage, request UserFull for uid to get channel object with access_hash (at most once)
             TLRPC.InputUser inputUser = mc.getInputUser(uid);
             if (inputUser != null && inputUser.user_id != 0) {
                 TLRPC.TL_users_getFullUser req = new TLRPC.TL_users_getFullUser();
@@ -1423,18 +1481,22 @@ public class Main {
         // Sort descending by subscribers
         Collections.sort(list, (a, b) -> Integer.compare(b.subscribersCount, a.subscribersCount));
 
-        notifyChannelsUpdated(dialogId);
-        saveChatCache(dialogId);
+        notifyChannelsUpdated(dialogId, account);
+        scheduleSaveChatCache(dialogId, account);
     }
 
     public static void notifyChannelsUpdated(final long dialogId) {
+        notifyChannelsUpdated(dialogId, UserConfig.selectedAccount);
+    }
+
+    public static void notifyChannelsUpdated(final long dialogId, final int account) {
         AndroidUtilities.runOnUIThread(new Runnable() {
             @Override
             public void run() {
                 for (Map.Entry<SharedMediaLayout, ChannelsLayout> entry : layouts.entrySet()) {
                     SharedMediaLayout sml = entry.getKey();
                     ChannelsLayout layout = entry.getValue();
-                    if (sml != null && layout != null && layout.dialogId == dialogId) {
+                    if (sml != null && layout != null && layout.dialogId == dialogId && layout.account == account) {
                         layout.updateData();
                         updateTabText(sml, dialogId);
                         BaseFragment pa = getProfileActivity(sml);
@@ -1508,8 +1570,10 @@ public class Main {
     private static void updateProfileCounter(ProfileActivity pa, SharedMediaLayout sml, long dialogId) {
         if (pa == null) return;
 
-        boolean scanning = scanningChats.contains(dialogId);
-        List<ChannelEntry> list = chatChannels.get(dialogId);
+        int account = pa.getCurrentAccount();
+        String key = chatKey(account, dialogId);
+        boolean scanning = scanningChats.contains(key);
+        List<ChannelEntry> list = chatChannels.get(key);
         int count = list != null ? list.size() : 0;
 
         String counterText;
@@ -1590,14 +1654,19 @@ public class Main {
 
     private static AudioPlayerAlert.ClippingTextViewSwitcher getMediaCounterTextView(ProfileActivity pa) {
         if (pa == null) return null;
-        try {
-            if (paMediaCounterField == null) {
+        if (!paMediaCounterFieldChecked) {
+            paMediaCounterFieldChecked = true;
+            try {
                 paMediaCounterField = ProfileActivity.class.getDeclaredField("mediaCounterTextView");
                 paMediaCounterField.setAccessible(true);
+            } catch (Throwable ignored) {
+                paMediaCounterField = null;
             }
+        }
+        if (paMediaCounterField == null) return null;
+        try {
             return (AudioPlayerAlert.ClippingTextViewSwitcher) paMediaCounterField.get(pa);
-        } catch (Throwable t) {
-            Log.e(TAG, "Failed to get mediaCounterTextView", t);
+        } catch (Throwable ignored) {
             return null;
         }
     }
@@ -1620,9 +1689,11 @@ public class Main {
                 JSONObject obj = new JSONObject(ucStr);
                 JSONArray names = obj.names();
                 if (names != null) {
+                    int defaultAcc = UserConfig.selectedAccount;
                     for (int i = 0; i < names.length(); i++) {
                         String k = names.getString(i);
-                        userChannelCache.put(Long.parseLong(k), obj.getLong(k));
+                        String scoped = k.indexOf(':') >= 0 ? k : userKey(defaultAcc, Long.parseLong(k));
+                        userChannelCache.put(scoped, obj.getLong(k));
                     }
                 }
             }
@@ -1637,8 +1708,8 @@ public class Main {
         try {
             JSONObject ucObj = new JSONObject();
             int count = 0;
-            for (Map.Entry<Long, Long> entry : userChannelCache.entrySet()) {
-                ucObj.put(String.valueOf(entry.getKey()), entry.getValue());
+            for (Map.Entry<String, Long> entry : userChannelCache.entrySet()) {
+                ucObj.put(entry.getKey(), entry.getValue());
                 if (++count > 5000) break;
             }
             prefs.edit()
@@ -1650,17 +1721,34 @@ public class Main {
         }
     }
 
-    private static void loadChatCache(long dialogId) {
-        if (chatChannels.containsKey(dialogId)) return;
+    private static void loadChatCacheAsync(final long dialogId, final int account) {
+        final String key = chatKey(account, dialogId);
+        if (chatChannels.containsKey(key) || !loadedChatCaches.add(key)) return;
+        scanExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (loadChatCacheSync(dialogId, account)) {
+                    notifyChannelsUpdated(dialogId, account);
+                }
+            }
+        });
+    }
+
+    private static boolean loadChatCacheSync(long dialogId, int account) {
+        String key = chatKey(account, dialogId);
+        if (chatChannels.containsKey(key)) return false;
         SharedPreferences prefs = getPrefs();
-        if (prefs == null) return;
+        if (prefs == null) return false;
         try {
-            String json = prefs.getString("chat_" + dialogId, null);
-            if (json == null) return;
+            String prefKey = "chat_" + account + "_" + dialogId;
+            String json = prefs.getString(prefKey, null);
+            if (json == null) {
+                json = prefs.getString("chat_" + dialogId, null);
+            }
+            if (json == null) return false;
 
             JSONArray arr = new JSONArray(json);
             List<ChannelEntry> entries = new CopyOnWriteArrayList<>();
-            int account = UserConfig.selectedAccount;
             MessagesController mc = MessagesController.getInstance(account);
             MessagesStorage storage = MessagesStorage.getInstance(account);
 
@@ -1698,21 +1786,47 @@ public class Main {
                 }
             }
             if (!entries.isEmpty()) {
-                chatChannels.put(dialogId, entries);
+                return chatChannels.putIfAbsent(key, entries) == null;
             }
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to load chat cache for " + dialogId, t);
+            Log.e(TAG, "Failed to load chat cache for " + key, t);
         }
+        return false;
     }
 
-    private static void saveChatCache(long dialogId) {
-        List<ChannelEntry> list = chatChannels.get(dialogId);
+    private static void scheduleSaveChatCache(final long dialogId, final int account) {
+        final String key = chatKey(account, dialogId);
+        Runnable prev = pendingCacheSaves.remove(key);
+        if (prev != null) {
+            AndroidUtilities.cancelRunOnUIThread(prev);
+        }
+        Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                pendingCacheSaves.remove(key);
+                if (!loaded) return;
+                scanExecutor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        saveChatCache(dialogId, account);
+                    }
+                });
+            }
+        };
+        pendingCacheSaves.put(key, task);
+        AndroidUtilities.runOnUIThread(task, 1200);
+    }
+
+    private static void saveChatCache(long dialogId, int account) {
+        String key = chatKey(account, dialogId);
+        String prefKey = "chat_" + account + "_" + dialogId;
+        List<ChannelEntry> list = chatChannels.get(key);
         SharedPreferences prefs = getPrefs();
         if (prefs == null) return;
         try {
             if (list == null || list.isEmpty()) {
-                if (!scanningChats.contains(dialogId)) {
-                    prefs.edit().remove("chat_" + dialogId).apply();
+                if (!scanningChats.contains(key)) {
+                    prefs.edit().remove(prefKey).apply();
                 }
                 return;
             }
@@ -1732,9 +1846,9 @@ public class Main {
                 obj.put("owners", owners);
                 arr.put(obj);
             }
-            prefs.edit().putString("chat_" + dialogId, arr.toString()).apply();
+            prefs.edit().putString(prefKey, arr.toString()).apply();
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to save chat cache for " + dialogId, t);
+            Log.e(TAG, "Failed to save chat cache for " + key, t);
         }
     }
 
