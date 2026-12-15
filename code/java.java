@@ -1,17 +1,32 @@
 package com.exteraplugins.participants_channels;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -26,6 +41,7 @@ import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
@@ -43,6 +59,8 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ManageChatUserCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AudioPlayerAlert;
+import org.telegram.ui.Components.AvatarDrawable;
+import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip;
@@ -598,7 +616,149 @@ public class Main {
     }
 
     // ============================================================
-    // UI: ChannelsLayout
+    // Material Design 3 (M3 / Material You) Semantic Color Tokens
+    // Supports Android 12+ Dynamic Color with tonal M3 fallback
+    // ============================================================
+
+    public static class M3Palette {
+        public final boolean dark;
+        public final int surface;
+        public final int surfaceContainerLow;
+        public final int surfaceContainer;
+        public final int surfaceContainerHigh;
+        public final int surfaceContainerHighest;
+
+        public final int primary;
+        public final int onPrimary;
+        public final int primaryContainer;
+        public final int onPrimaryContainer;
+
+        public final int secondaryContainer;
+        public final int onSecondaryContainer;
+
+        public final int onSurface;
+        public final int onSurfaceVariant;
+        public final int outline;
+        public final int outlineVariant;
+
+        private static int getSysColor(Context ctx, String name, int fallback) {
+            if (ctx != null && Build.VERSION.SDK_INT >= 31) {
+                try {
+                    int id = ctx.getResources().getIdentifier(name, "color", "android");
+                    if (id != 0) {
+                        return ctx.getColor(id);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            return fallback;
+        }
+
+        private static int blend(int color1, int color2, float ratio) {
+            float inv = 1.0f - ratio;
+            int r = (int) (Color.red(color1) * inv + Color.red(color2) * ratio);
+            int g = (int) (Color.green(color1) * inv + Color.green(color2) * ratio);
+            int b = (int) (Color.blue(color1) * inv + Color.blue(color2) * ratio);
+            return Color.rgb(Math.min(255, Math.max(0, r)), Math.min(255, Math.max(0, g)), Math.min(255, Math.max(0, b)));
+        }
+
+        public static M3Palette resolve(Context ctx) {
+            boolean isDark = Theme.isCurrentThemeDark();
+            return new M3Palette(ctx, isDark);
+        }
+
+        private M3Palette(Context ctx, boolean isDark) {
+            this.dark = isDark;
+            if (isDark) {
+                int n900 = getSysColor(ctx, "system_neutral1_900", 0xFF191C20);
+                int n800 = getSysColor(ctx, "system_neutral1_800", 0xFF2E3135);
+                int n1000 = getSysColor(ctx, "system_neutral1_1000", 0xFF0C0E12);
+                int n100 = getSysColor(ctx, "system_neutral1_100", 0xFFE2E2E9);
+                int nv200 = getSysColor(ctx, "system_neutral2_200", 0xFFC4C6D0);
+                int nv400 = getSysColor(ctx, "system_neutral2_400", 0xFF8E9099);
+                int nv700 = getSysColor(ctx, "system_neutral2_700", 0xFF44474F);
+
+                this.surface = blend(n900, n1000, 0.55f);
+                this.surfaceContainerLow = blend(n900, n1000, 0.25f);
+                this.surfaceContainer = n900;
+                this.surfaceContainerHigh = blend(n900, n800, 0.45f);
+                this.surfaceContainerHighest = blend(n900, n800, 0.85f);
+
+                this.primary = getSysColor(ctx, "system_accent1_200", 0xFFB0C6FF);
+                this.onPrimary = getSysColor(ctx, "system_accent1_800", 0xFF002D6E);
+                this.primaryContainer = getSysColor(ctx, "system_accent1_700", 0xFF28437F);
+                this.onPrimaryContainer = getSysColor(ctx, "system_accent1_100", 0xFFD9E2FF);
+
+                this.secondaryContainer = getSysColor(ctx, "system_accent2_700", 0xFF3E4759);
+                this.onSecondaryContainer = getSysColor(ctx, "system_accent2_100", 0xFFDAE2F9);
+
+                this.onSurface = n100;
+                this.onSurfaceVariant = nv200;
+                this.outline = nv400;
+                this.outlineVariant = nv700;
+            } else {
+                int n10 = getSysColor(ctx, "system_neutral1_10", 0xFFFBFBFF);
+                int n50 = getSysColor(ctx, "system_neutral1_50", 0xFFF0F1F8);
+                int n100 = getSysColor(ctx, "system_neutral1_100", 0xFFE3E5EE);
+                int n900 = getSysColor(ctx, "system_neutral1_900", 0xFF1A1B20);
+                int nv700 = getSysColor(ctx, "system_neutral2_700", 0xFF45464F);
+                int nv500 = getSysColor(ctx, "system_neutral2_500", 0xFF757780);
+                int nv200 = getSysColor(ctx, "system_neutral2_200", 0xFFC5C6D0);
+
+                this.surface = blend(n10, n50, 0.25f);
+                this.surfaceContainerLow = blend(n10, n50, 0.55f);
+                this.surfaceContainer = n50;
+                this.surfaceContainerHigh = blend(n50, n100, 0.50f);
+                this.surfaceContainerHighest = n100;
+
+                this.primary = getSysColor(ctx, "system_accent1_600", 0xFF3E5AA9);
+                this.onPrimary = 0xFFFFFFFF;
+                this.primaryContainer = getSysColor(ctx, "system_accent1_100", 0xFFD9E2FF);
+                this.onPrimaryContainer = getSysColor(ctx, "system_accent1_900", 0xFF001945);
+
+                this.secondaryContainer = getSysColor(ctx, "system_accent2_100", 0xFFDAE2F9);
+                this.onSecondaryContainer = getSysColor(ctx, "system_accent2_900", 0xFF131C2B);
+
+                this.onSurface = n900;
+                this.onSurfaceVariant = nv700;
+                this.outline = nv500;
+                this.outlineVariant = nv200;
+            }
+        }
+    }
+
+    public static Drawable createM3Ripple(int bgColor, int rippleColor, float topRadiusDp, float bottomRadiusDp, int strokeColor) {
+        float tR = AndroidUtilities.dp(topRadiusDp);
+        float bR = AndroidUtilities.dp(bottomRadiusDp);
+        float[] radii = new float[] { tR, tR, tR, tR, bR, bR, bR, bR };
+
+        GradientDrawable content = new GradientDrawable();
+        content.setColor(bgColor);
+        content.setCornerRadii(radii);
+        if (strokeColor != 0) {
+            content.setStroke(AndroidUtilities.dp(1), strokeColor);
+        }
+
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadii(radii);
+
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
+    }
+
+    public static GradientDrawable createM3Shape(int bgColor, float topRadiusDp, float bottomRadiusDp, int strokeColor) {
+        float tR = AndroidUtilities.dp(topRadiusDp);
+        float bR = AndroidUtilities.dp(bottomRadiusDp);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(bgColor);
+        gd.setCornerRadii(new float[] { tR, tR, tR, tR, bR, bR, bR, bR });
+        if (strokeColor != 0) {
+            gd.setStroke(AndroidUtilities.dp(1), strokeColor);
+        }
+        return gd;
+    }
+
+    // ============================================================
+    // UI: ChannelsLayout (Material Design 3)
     // ============================================================
 
     public static class ChannelsLayout extends FrameLayout {
@@ -606,8 +766,16 @@ public class Main {
         public final int account;
         public final BaseFragment parentFragment;
         public final RecyclerListView listView;
-        public final StickerEmptyView emptyView;
+        public final FrameLayout emptyContainer;
         public final ChannelsAdapter adapter;
+
+        private final LinearLayout emptyCard;
+        private final FrameLayout emptyIconHolder;
+        private final ProgressBar emptyProgress;
+        private final TextView emptyGlyph;
+        private final TextView emptyTitle;
+        private final TextView emptySubtitle;
+        private final TextView emptyActionBtn;
 
         public ChannelsLayout(Context context, long dialogId, int account, BaseFragment parentFragment) {
             super(context);
@@ -615,110 +783,315 @@ public class Main {
             this.account = account;
             this.parentFragment = parentFragment;
 
-            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+            M3Palette pal = M3Palette.resolve(context);
+            setBackgroundColor(pal.surface);
+
+            int bottomInset = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(48);
 
             listView = new RecyclerListView(context);
             listView.setLayoutManager(new LinearLayoutManager(context));
-            listView.setPadding(0, AndroidUtilities.dp(54), 0, AndroidUtilities.dp(48));
+            listView.setPadding(0, AndroidUtilities.dp(58), 0, bottomInset);
             listView.setClipToPadding(false);
             listView.setNestedScrollingEnabled(true);
 
-            emptyView = new StickerEmptyView(context, null, 1);
-            emptyView.setPadding(0, AndroidUtilities.dp(54), 0, 0);
-            addView(emptyView, LayoutHelper.createFrameMatchParent());
+            // M3 Empty / Scanning state container
+            emptyContainer = new FrameLayout(context);
+            emptyContainer.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(66), AndroidUtilities.dp(16), bottomInset);
 
-            listView.setEmptyView(emptyView);
+            emptyCard = new LinearLayout(context);
+            emptyCard.setOrientation(LinearLayout.VERTICAL);
+            emptyCard.setGravity(Gravity.CENTER_HORIZONTAL);
+            emptyCard.setElevation(0f);
+            emptyCard.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(28), AndroidUtilities.dp(24), AndroidUtilities.dp(24));
+
+            emptyIconHolder = new FrameLayout(context);
+            emptyProgress = new ProgressBar(context);
+            emptyProgress.setIndeterminate(true);
+            emptyIconHolder.addView(emptyProgress, LayoutHelper.createFrame(28, 28, Gravity.CENTER));
+
+            emptyGlyph = new TextView(context);
+            emptyGlyph.setText("#");
+            emptyGlyph.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
+            emptyGlyph.setTypeface(Typeface.DEFAULT_BOLD);
+            emptyGlyph.setGravity(Gravity.CENTER);
+            emptyIconHolder.addView(emptyGlyph, LayoutHelper.createFrame(-1, -1, Gravity.CENTER));
+            emptyCard.addView(emptyIconHolder, LayoutHelper.createLinear(56, 56, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 16));
+
+            emptyTitle = new TextView(context);
+            emptyTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+            emptyTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            emptyTitle.setGravity(Gravity.CENTER);
+            emptyCard.addView(emptyTitle, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 8));
+
+            emptySubtitle = new TextView(context);
+            emptySubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            emptySubtitle.setGravity(Gravity.CENTER);
+            emptySubtitle.setLineSpacing(AndroidUtilities.dp(2), 1.0f);
+            emptyCard.addView(emptySubtitle, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 18));
+
+            emptyActionBtn = new TextView(context);
+            emptyActionBtn.setAllCaps(false);
+            emptyActionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            emptyActionBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            emptyActionBtn.setGravity(Gravity.CENTER);
+            emptyActionBtn.setPadding(AndroidUtilities.dp(22), AndroidUtilities.dp(11), AndroidUtilities.dp(22), AndroidUtilities.dp(11));
+            emptyActionBtn.setClickable(true);
+            emptyActionBtn.setFocusable(true);
+            emptyActionBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    forceRescan(ChannelsLayout.this.dialogId, ChannelsLayout.this.account);
+                }
+            });
+            emptyCard.addView(emptyActionBtn, LayoutHelper.createLinear(-2, -2, Gravity.CENTER_HORIZONTAL));
+
+            FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(-1, -2);
+            cardLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            cardLp.topMargin = AndroidUtilities.dp(12);
+            emptyContainer.addView(emptyCard, cardLp);
+
+            addView(emptyContainer, LayoutHelper.createFrameMatchParent());
+
+            listView.setEmptyView(emptyContainer);
 
             adapter = new ChannelsAdapter(this);
             listView.setAdapter(adapter);
-
-            listView.setOnItemClickListener(new RecyclerListView.OnItemClickListener() {
-                @Override
-                public void onItemClick(View view, int position) {
-                    List<ChannelEntry> list = chatChannels.get(chatKey(ChannelsLayout.this.account, ChannelsLayout.this.dialogId));
-                    if (list == null || position < 0 || position >= list.size()) return;
-                    ChannelEntry entry = list.get(position);
-                    if (entry == null || entry.chat == null) return;
-
-                    Bundle args = new Bundle();
-                    args.putLong("chat_id", entry.channelId);
-                    if (ChannelsLayout.this.parentFragment != null) {
-                        ChannelsLayout.this.parentFragment.presentFragment(new ChatActivity(args));
-                    }
-                }
-            });
-
-            listView.setOnItemLongClickListener(new RecyclerListView.OnItemLongClickListener() {
-                @Override
-                public boolean onItemClick(View view, int position) {
-                    List<ChannelEntry> list = chatChannels.get(chatKey(ChannelsLayout.this.account, ChannelsLayout.this.dialogId));
-                    if (list == null || position < 0 || position >= list.size()) return false;
-                    ChannelEntry entry = list.get(position);
-                    if (entry == null || entry.ownerUids.isEmpty()) return false;
-
-                    if (entry.ownerUids.size() == 1) {
-                        Bundle args = new Bundle();
-                        args.putLong("user_id", entry.ownerUids.get(0));
-                        if (ChannelsLayout.this.parentFragment != null) {
-                            ChannelsLayout.this.parentFragment.presentFragment(new ProfileActivity(args));
-                        }
-                        return true;
-                    }
-
-                    // Multiple owners dialog
-                    showOwnersDialog(entry);
-                    return true;
-                }
-            });
 
             addView(listView, LayoutHelper.createFrameMatchParent());
             updateData();
         }
 
+        public void openChannel(ChannelEntry entry) {
+            if (entry == null || entry.chat == null || parentFragment == null) return;
+            Bundle args = new Bundle();
+            args.putLong("chat_id", entry.channelId);
+            parentFragment.presentFragment(new ChatActivity(args));
+        }
+
+        public void openOwners(ChannelEntry entry) {
+            if (entry == null || entry.ownerUids.isEmpty() || parentFragment == null) return;
+            if (entry.ownerUids.size() == 1) {
+                Bundle args = new Bundle();
+                args.putLong("user_id", entry.ownerUids.get(0));
+                parentFragment.presentFragment(new ProfileActivity(args));
+                return;
+            }
+            showOwnersDialog(entry);
+        }
+
         private void showOwnersDialog(final ChannelEntry entry) {
             if (parentFragment == null || parentFragment.getParentActivity() == null) return;
-            AlertDialog.Builder builder = new AlertDialog.Builder(parentFragment.getParentActivity());
-            builder.setTitle(get("channel_owners", "Channel owners"));
+            final Context ctx = parentFragment.getParentActivity();
+            final M3Palette pal = M3Palette.resolve(ctx);
 
-            MessagesController mc = MessagesController.getInstance(account);
-            final List<CharSequence> names = new ArrayList<>();
-            final List<Long> uids = new ArrayList<>();
+            final Dialog dialog = new Dialog(ctx);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-            for (Long uid : entry.ownerUids) {
-                TLRPC.User u = mc.getUser(uid);
-                String name = u != null ? UserObject.getUserName(u) : String.valueOf(uid);
-                names.add(name);
-                uids.add(uid);
+            LinearLayout root = new LinearLayout(ctx);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setElevation(0f);
+            root.setBackground(createM3Shape(pal.surfaceContainer, 28, 28, 0));
+            root.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(22), AndroidUtilities.dp(20), AndroidUtilities.dp(18));
+
+            // Header row with title + count pill
+            LinearLayout headerRow = new LinearLayout(ctx);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView titleTv = new TextView(ctx);
+            titleTv.setText(get("channel_owners", "Channel owners"));
+            titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            titleTv.setTextColor(pal.onSurface);
+            headerRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+            TextView countBadge = new TextView(ctx);
+            countBadge.setText(String.valueOf(entry.ownerUids.size()));
+            countBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            countBadge.setTypeface(Typeface.DEFAULT_BOLD);
+            countBadge.setTextColor(pal.onPrimaryContainer);
+            countBadge.setBackground(createM3Shape(pal.primaryContainer, 999, 999, 0));
+            countBadge.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+            headerRow.addView(countBadge, LayoutHelper.createLinear(-2, -2));
+            root.addView(headerRow, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 4));
+
+            if (entry.chat != null && !TextUtils.isEmpty(entry.chat.title)) {
+                TextView subTv = new TextView(ctx);
+                subTv.setText(entry.chat.title);
+                subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                subTv.setTextColor(pal.onSurfaceVariant);
+                subTv.setSingleLine(true);
+                subTv.setEllipsize(TextUtils.TruncateAt.END);
+                root.addView(subTv, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 14));
+            } else {
+                View sp = new View(ctx);
+                root.addView(sp, LayoutHelper.createLinear(-1, 10));
             }
 
-            builder.setItems(names.toArray(new CharSequence[0]), new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface dialog, int which) {
-                    if (which >= 0 && which < uids.size()) {
+            ScrollView sv = new ScrollView(ctx);
+            sv.setVerticalScrollBarEnabled(false);
+            LinearLayout listContainer = new LinearLayout(ctx);
+            listContainer.setOrientation(LinearLayout.VERTICAL);
+            sv.addView(listContainer, LayoutHelper.createFrame(-1, -2));
+
+            MessagesController mc = MessagesController.getInstance(account);
+            int total = entry.ownerUids.size();
+            int rowRipple = (pal.onSurface & 0x00FFFFFF) | 0x1A000000;
+            int pillRipple = (pal.onSecondaryContainer & 0x00FFFFFF) | 0x22000000;
+
+            for (int i = 0; i < total; i++) {
+                final long uid = entry.ownerUids.get(i);
+                TLRPC.User u = mc.getUser(uid);
+                String name = u != null ? UserObject.getUserName(u) : String.valueOf(uid);
+                String username = (u != null && !TextUtils.isEmpty(u.username)) ? ("@" + u.username) : null;
+
+                float topR = (i == 0) ? 20f : 6f;
+                float botR = (i == total - 1) ? 20f : 6f;
+
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setElevation(0f);
+                row.setMinimumHeight(AndroidUtilities.dp(56));
+                row.setBackground(createM3Ripple(pal.surfaceContainerHigh, rowRipple, topR, botR, 0));
+                row.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+                row.setClickable(true);
+                row.setFocusable(true);
+
+                BackupImageView avatar = new BackupImageView(ctx);
+                avatar.setRoundRadius(AndroidUtilities.dp(20));
+                AvatarDrawable ad = new AvatarDrawable();
+                if (u != null) {
+                    ad.setInfo(account, u);
+                    avatar.setImage(ImageLocation.getForUser(u, ImageLocation.TYPE_SMALL), "50_50", ad, u);
+                } else {
+                    ad.setInfo(uid, name, null);
+                    avatar.setImageDrawable(ad);
+                }
+                row.addView(avatar, LayoutHelper.createLinear(40, 40, Gravity.CENTER_VERTICAL, 0, 0, 12, 0));
+
+                LinearLayout textCol = new LinearLayout(ctx);
+                textCol.setOrientation(LinearLayout.VERTICAL);
+
+                TextView nameTv = new TextView(ctx);
+                nameTv.setText(name);
+                nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+                nameTv.setTextColor(pal.onSurface);
+                nameTv.setSingleLine(true);
+                nameTv.setEllipsize(TextUtils.TruncateAt.END);
+                textCol.addView(nameTv);
+
+                if (username != null) {
+                    TextView uTv = new TextView(ctx);
+                    uTv.setText(username);
+                    uTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                    uTv.setTextColor(pal.onSurfaceVariant);
+                    uTv.setSingleLine(true);
+                    uTv.setEllipsize(TextUtils.TruncateAt.END);
+                    textCol.addView(uTv);
+                }
+
+                LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, -2, 1.0f);
+                textLp.rightMargin = AndroidUtilities.dp(8);
+                row.addView(textCol, textLp);
+
+                TextView openChip = new TextView(ctx);
+                openChip.setText(get("open_profile", "Profile"));
+                openChip.setAllCaps(false);
+                openChip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                openChip.setTypeface(Typeface.DEFAULT_BOLD);
+                openChip.setTextColor(pal.onSecondaryContainer);
+                openChip.setBackground(createM3Shape(pal.secondaryContainer, 999, 999, 0));
+                openChip.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+                row.addView(openChip, LayoutHelper.createLinear(-2, -2));
+
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        dialog.dismiss();
                         Bundle args = new Bundle();
-                        args.putLong("user_id", uids.get(which));
+                        args.putLong("user_id", uid);
                         parentFragment.presentFragment(new ProfileActivity(args));
                     }
+                });
+
+                listContainer.addView(row, LayoutHelper.createLinear(-1, -2, 0, 0, 0, (i == total - 1) ? 0 : 3));
+            }
+
+            LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(-1, -2);
+            svLp.bottomMargin = AndroidUtilities.dp(16);
+            root.addView(sv, svLp);
+
+            // Bottom M3 pill Close button
+            TextView closeBtn = new TextView(ctx);
+            closeBtn.setText(get("close", "Close"));
+            closeBtn.setAllCaps(false);
+            closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            closeBtn.setTextColor(pal.onSecondaryContainer);
+            closeBtn.setGravity(Gravity.CENTER);
+            closeBtn.setBackground(createM3Ripple(pal.secondaryContainer, pillRipple, 999, 999, 0));
+            closeBtn.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
+            closeBtn.setClickable(true);
+            closeBtn.setFocusable(true);
+            closeBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    dialog.dismiss();
                 }
             });
-            builder.setNegativeButton(get("close", "Close"), null);
-            builder.show();
+            root.addView(closeBtn, LayoutHelper.createLinear(-1, -2));
+
+            FrameLayout wrapper = new FrameLayout(ctx);
+            wrapper.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(20), AndroidUtilities.dp(20), AndroidUtilities.dp(20));
+            wrapper.addView(root, LayoutHelper.createFrame(-1, -2));
+
+            dialog.setContentView(wrapper);
+            dialog.setCanceledOnTouchOutside(true);
+            Window win = dialog.getWindow();
+            if (win != null) {
+                win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            dialog.show();
         }
 
         public void updateData() {
+            M3Palette pal = M3Palette.resolve(getContext());
+            setBackgroundColor(pal.surface);
+
             String key = chatKey(account, dialogId);
             boolean scanning = scanningChats.contains(key);
-            List<ChannelEntry> list = chatChannels.get(key);
-            int count = list != null ? list.size() : 0;
+
+            emptyCard.setBackground(createM3Shape(pal.surfaceContainer, 24, 24, 0));
+            emptyTitle.setTextColor(pal.onSurface);
+            emptySubtitle.setTextColor(pal.onSurfaceVariant);
 
             if (scanning) {
-                emptyView.title.setText(get("scanning_title", "Scanning chat members..."));
-                emptyView.setSubtitle(get("scanning_sub", "Personal channels will appear here automatically"));
-                emptyView.showProgress(true, true);
+                emptyIconHolder.setBackground(createM3Shape(pal.primaryContainer, 999, 999, 0));
+                if (emptyProgress.getIndeterminateDrawable() != null) {
+                    emptyProgress.getIndeterminateDrawable().setColorFilter(pal.primary, PorterDuff.Mode.SRC_IN);
+                }
+                emptyProgress.setVisibility(View.VISIBLE);
+                emptyGlyph.setVisibility(View.GONE);
+                emptyTitle.setText(get("scanning_title", "Scanning chat members..."));
+                emptySubtitle.setText(get("scanning_sub", "Personal channels will appear here automatically"));
+                emptyActionBtn.setVisibility(View.GONE);
             } else {
-                emptyView.title.setText(get("no_channels", "No channels found"));
-                emptyView.setSubtitle(get("no_channels_sub", "Chat participants have not attached personal channels to their profiles"));
-                emptyView.showProgress(false, true);
+                emptyIconHolder.setBackground(createM3Shape(pal.secondaryContainer, 999, 999, 0));
+                emptyProgress.setVisibility(View.GONE);
+                emptyGlyph.setVisibility(View.VISIBLE);
+                emptyGlyph.setTextColor(pal.onSecondaryContainer);
+                emptyTitle.setText(get("no_channels", "No channels found"));
+                emptySubtitle.setText(get("no_channels_sub", "Chat participants have not attached personal channels to their profiles"));
+                emptyActionBtn.setVisibility(View.VISIBLE);
+                emptyActionBtn.setText(get("refresh", "Refresh"));
+                emptyActionBtn.setTextColor(pal.onPrimary);
+                emptyActionBtn.setBackground(createM3Ripple(pal.primary, (pal.onPrimary & 0x00FFFFFF) | 0x33000000, 999, 999, 0));
             }
 
             adapter.notifyDataSetChanged();
@@ -739,6 +1112,9 @@ public class Main {
     }
 
     public static class ChannelsAdapter extends RecyclerListView.SelectionAdapter {
+        private static final int VIEW_TYPE_HEADER = 0;
+        private static final int VIEW_TYPE_CHANNEL = 1;
+
         private final ChannelsLayout layout;
         private final Set<Long> loadingOwners = Collections.newSetFromMap(new ConcurrentHashMap<Long, Boolean>());
 
@@ -748,38 +1124,227 @@ public class Main {
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            return true;
+            return false;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return position == 0 ? VIEW_TYPE_HEADER : VIEW_TYPE_CHANNEL;
         }
 
         @Override
         public int getItemCount() {
             List<ChannelEntry> list = chatChannels.get(chatKey(layout.account, layout.dialogId));
-            return list != null ? list.size() : 0;
+            if (list == null || list.isEmpty()) return 0;
+            return list.size() + 1;
+        }
+
+        private static class HeaderViewHolder extends RecyclerView.ViewHolder {
+            final LinearLayout card;
+            final TextView countPill;
+            final ProgressBar scanSpinner;
+            final TextView statusText;
+            final TextView refreshBtn;
+
+            HeaderViewHolder(Context context) {
+                super(new FrameLayout(context));
+                FrameLayout root = (FrameLayout) itemView;
+                root.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                root.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+                card = new LinearLayout(context);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setElevation(0f);
+                card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
+
+                countPill = new TextView(context);
+                countPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                countPill.setTypeface(Typeface.DEFAULT_BOLD);
+                countPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(5), AndroidUtilities.dp(12), AndroidUtilities.dp(5));
+                card.addView(countPill, LayoutHelper.createLinear(-2, -2, 0, 0, 10, 0));
+
+                scanSpinner = new ProgressBar(context);
+                scanSpinner.setIndeterminate(true);
+                card.addView(scanSpinner, LayoutHelper.createLinear(16, 16, Gravity.CENTER_VERTICAL, 0, 0, 6, 0));
+
+                statusText = new TextView(context);
+                statusText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                statusText.setSingleLine(true);
+                statusText.setEllipsize(TextUtils.TruncateAt.END);
+                card.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+                refreshBtn = new TextView(context);
+                refreshBtn.setAllCaps(false);
+                refreshBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                refreshBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                refreshBtn.setGravity(Gravity.CENTER);
+                refreshBtn.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(7), AndroidUtilities.dp(14), AndroidUtilities.dp(7));
+                refreshBtn.setClickable(true);
+                refreshBtn.setFocusable(true);
+                card.addView(refreshBtn, LayoutHelper.createLinear(-2, -2, 8, 0, 0, 0));
+
+                root.addView(card, LayoutHelper.createFrame(-1, -2));
+            }
+        }
+
+        private static class ChannelViewHolder extends RecyclerView.ViewHolder {
+            final FrameLayout outer;
+            final LinearLayout card;
+            final BackupImageView avatarView;
+            final TextView titleView;
+            final TextView subsBadge;
+            final TextView ownerText;
+            final TextView ownerBtn;
+
+            ChannelViewHolder(Context context) {
+                super(new FrameLayout(context));
+                outer = (FrameLayout) itemView;
+                outer.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                card = new LinearLayout(context);
+                card.setOrientation(LinearLayout.HORIZONTAL);
+                card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setElevation(0f);
+                card.setMinimumHeight(AndroidUtilities.dp(68));
+                card.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(11), AndroidUtilities.dp(12), AndroidUtilities.dp(11));
+                card.setClickable(true);
+                card.setFocusable(true);
+
+                avatarView = new BackupImageView(context);
+                avatarView.setRoundRadius(AndroidUtilities.dp(23));
+                card.addView(avatarView, LayoutHelper.createLinear(46, 46, Gravity.CENTER_VERTICAL, 0, 0, 12, 0));
+
+                LinearLayout centerCol = new LinearLayout(context);
+                centerCol.setOrientation(LinearLayout.VERTICAL);
+
+                titleView = new TextView(context);
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+                titleView.setTypeface(Typeface.DEFAULT_BOLD);
+                titleView.setSingleLine(true);
+                titleView.setEllipsize(TextUtils.TruncateAt.END);
+                centerCol.addView(titleView, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 5));
+
+                LinearLayout metaRow = new LinearLayout(context);
+                metaRow.setOrientation(LinearLayout.HORIZONTAL);
+                metaRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                subsBadge = new TextView(context);
+                subsBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
+                subsBadge.setTypeface(Typeface.DEFAULT_BOLD);
+                subsBadge.setSingleLine(true);
+                subsBadge.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(2), AndroidUtilities.dp(8), AndroidUtilities.dp(2));
+                metaRow.addView(subsBadge, LayoutHelper.createLinear(-2, -2, 0, 0, 6, 0));
+
+                ownerText = new TextView(context);
+                ownerText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                ownerText.setSingleLine(true);
+                ownerText.setEllipsize(TextUtils.TruncateAt.END);
+                metaRow.addView(ownerText, new LinearLayout.LayoutParams(0, -2, 1.0f));
+
+                centerCol.addView(metaRow, LayoutHelper.createLinear(-1, -2));
+
+                LinearLayout.LayoutParams centerLp = new LinearLayout.LayoutParams(0, -2, 1.0f);
+                centerLp.rightMargin = AndroidUtilities.dp(8);
+                card.addView(centerCol, centerLp);
+
+                ownerBtn = new TextView(context);
+                ownerBtn.setAllCaps(false);
+                ownerBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+                ownerBtn.setTypeface(Typeface.DEFAULT_BOLD);
+                ownerBtn.setGravity(Gravity.CENTER);
+                ownerBtn.setSingleLine(true);
+                ownerBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(12), AndroidUtilities.dp(7));
+                ownerBtn.setClickable(true);
+                ownerBtn.setFocusable(true);
+                card.addView(ownerBtn, LayoutHelper.createLinear(-2, -2));
+
+                outer.addView(card, LayoutHelper.createFrame(-1, -2));
+            }
         }
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-            ManageChatUserCell cell = new ManageChatUserCell(parent.getContext(), 8, 6, false);
-            return new RecyclerListView.Holder(cell);
+            if (viewType == VIEW_TYPE_HEADER) {
+                return new HeaderViewHolder(parent.getContext());
+            }
+            return new ChannelViewHolder(parent.getContext());
         }
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            List<ChannelEntry> list = chatChannels.get(chatKey(layout.account, layout.dialogId));
-            if (list == null || position < 0 || position >= list.size()) return;
-            ChannelEntry entry = list.get(position);
-            if (entry == null || entry.chat == null) return;
+            String key = chatKey(layout.account, layout.dialogId);
+            List<ChannelEntry> list = chatChannels.get(key);
+            if (list == null || list.isEmpty()) return;
 
-            ManageChatUserCell cell = (ManageChatUserCell) holder.itemView;
-            String title = entry.chat.title;
+            M3Palette pal = M3Palette.resolve(holder.itemView.getContext());
 
-            StringBuilder subtitle = new StringBuilder();
-            if (entry.subscribersCount > 0) {
-                subtitle.append(LocaleController.formatPluralString("Subscribers", entry.subscribersCount));
-            } else {
-                subtitle.append(get("channel", "Channel"));
+            if (holder instanceof HeaderViewHolder) {
+                HeaderViewHolder vh = (HeaderViewHolder) holder;
+                boolean scanning = scanningChats.contains(key);
+
+                vh.card.setBackground(createM3Shape(pal.surfaceContainerHigh, 20, 20, 0));
+                vh.countPill.setText(formatChannelsCount(list.size()));
+                vh.countPill.setTextColor(pal.onPrimaryContainer);
+                vh.countPill.setBackground(createM3Shape(pal.primaryContainer, 999, 999, 0));
+
+                vh.statusText.setTextColor(pal.onSurfaceVariant);
+                if (scanning) {
+                    if (vh.scanSpinner.getIndeterminateDrawable() != null) {
+                        vh.scanSpinner.getIndeterminateDrawable().setColorFilter(pal.primary, PorterDuff.Mode.SRC_IN);
+                    }
+                    vh.scanSpinner.setVisibility(View.VISIBLE);
+                    vh.statusText.setText(get("scanning", "scanning..."));
+                    vh.refreshBtn.setVisibility(View.GONE);
+                } else {
+                    vh.scanSpinner.setVisibility(View.GONE);
+                    vh.statusText.setText(get("tap_hint", "Tap to open"));
+                    vh.refreshBtn.setVisibility(View.VISIBLE);
+                    vh.refreshBtn.setText(get("refresh", "Refresh"));
+                    vh.refreshBtn.setTextColor(pal.onSecondaryContainer);
+                    vh.refreshBtn.setBackground(createM3Ripple(pal.secondaryContainer, (pal.onSecondaryContainer & 0x00FFFFFF) | 0x22000000, 999, 999, 0));
+                    vh.refreshBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                            forceRescan(layout.dialogId, layout.account);
+                        }
+                    });
+                }
+                return;
             }
 
+            int idx = position - 1;
+            if (idx < 0 || idx >= list.size()) return;
+            final ChannelEntry entry = list.get(idx);
+            if (entry == null || entry.chat == null) return;
+
+            ChannelViewHolder vh = (ChannelViewHolder) holder;
+            int total = list.size();
+            float topR = (idx == 0) ? 20f : 6f;
+            float botR = (idx == total - 1) ? 20f : 6f;
+            int bottomMargin = (idx == total - 1) ? AndroidUtilities.dp(12) : AndroidUtilities.dp(3);
+            vh.outer.setPadding(AndroidUtilities.dp(12), 0, AndroidUtilities.dp(12), bottomMargin);
+
+            int rowRipple = (pal.onSurface & 0x00FFFFFF) | 0x1A000000;
+            vh.card.setBackground(createM3Ripple(pal.surfaceContainer, rowRipple, topR, botR, 0));
+
+            AvatarDrawable avatarDrawable = new AvatarDrawable();
+            avatarDrawable.setInfo(layout.account, entry.chat);
+            vh.avatarView.setImage(ImageLocation.getForChat(entry.chat, ImageLocation.TYPE_SMALL), "50_50", avatarDrawable, entry.chat);
+
+            vh.titleView.setText(entry.chat.title != null ? entry.chat.title : "");
+            vh.titleView.setTextColor(pal.onSurface);
+
+            String subsText = entry.subscribersCount > 0
+                ? LocaleController.formatPluralString("Subscribers", entry.subscribersCount)
+                : get("channel", "Channel");
+            vh.subsBadge.setText(subsText);
+            vh.subsBadge.setTextColor(pal.onPrimaryContainer);
+            vh.subsBadge.setBackground(createM3Shape(pal.primaryContainer, 999, 999, 0));
+
+            vh.ownerText.setTextColor(pal.onSurfaceVariant);
+            String ownerLabel = "";
             if (!entry.ownerUids.isEmpty()) {
                 final MessagesController mc = MessagesController.getInstance(layout.account);
                 if (entry.ownerUids.size() == 1) {
@@ -813,16 +1378,61 @@ public class Main {
                     }
                     String name = owner != null ? UserObject.getUserName(owner) : null;
                     if (!TextUtils.isEmpty(name)) {
-                        subtitle.append(" • ").append(name);
+                        ownerLabel = name;
                     }
                 } else {
-                    subtitle.append(" • ").append(entry.ownerUids.size()).append(" ").append(get("owners", "owners"));
+                    ownerLabel = entry.ownerUids.size() + " " + get("owners", "owners");
                 }
             }
+            vh.ownerText.setText(ownerLabel);
+            vh.ownerText.setVisibility(TextUtils.isEmpty(ownerLabel) ? View.GONE : View.VISIBLE);
 
-            boolean hasDivider = position < getItemCount() - 1;
-            cell.setData(entry.chat, title, subtitle.toString(), hasDivider);
+            if (!entry.ownerUids.isEmpty()) {
+                vh.ownerBtn.setVisibility(View.VISIBLE);
+                if (entry.ownerUids.size() == 1) {
+                    vh.ownerBtn.setText(get("open_profile", "Profile"));
+                } else {
+                    vh.ownerBtn.setText(entry.ownerUids.size() + " " + get("owners_short", "owners"));
+                }
+                vh.ownerBtn.setTextColor(pal.onSecondaryContainer);
+                vh.ownerBtn.setBackground(createM3Ripple(pal.secondaryContainer, (pal.onSecondaryContainer & 0x00FFFFFF) | 0x22000000, 999, 999, 0));
+                vh.ownerBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        layout.openOwners(entry);
+                    }
+                });
+            } else {
+                vh.ownerBtn.setVisibility(View.GONE);
+                vh.ownerBtn.setOnClickListener(null);
+            }
+
+            vh.card.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    layout.openChannel(entry);
+                }
+            });
+
+            vh.card.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    if (entry.ownerUids.isEmpty()) return false;
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    layout.openOwners(entry);
+                    return true;
+                }
+            });
         }
+    }
+
+    private static void forceRescan(final long dialogId, final int account) {
+        final String key = chatKey(account, dialogId);
+        if (scanningChats.contains(key)) return;
+        lastScanTime.remove(key);
+        startScan(dialogId, account);
     }
 
     // ============================================================
@@ -1867,7 +2477,11 @@ public class Main {
             if ("no_channels_sub".equals(key)) return "У участников этого чата не привязаны персональные каналы в профиле";
             if ("owner_prefix".equals(key)) return "Владелец: ";
             if ("owners".equals(key)) return "владельцев";
+            if ("owners_short".equals(key)) return "влад.";
             if ("channel".equals(key)) return "Канал";
+            if ("refresh".equals(key)) return "Обновить";
+            if ("open_profile".equals(key)) return "Профиль";
+            if ("tap_hint".equals(key)) return "Нажмите для перехода";
         } else {
             if ("tab_label".equals(key)) return "Channels";
             if ("channels_count_one".equals(key)) return "channel";
@@ -1881,7 +2495,11 @@ public class Main {
             if ("no_channels_sub".equals(key)) return "Chat participants have not attached personal channels to their profiles";
             if ("owner_prefix".equals(key)) return "Owner: ";
             if ("owners".equals(key)) return "owners";
+            if ("owners_short".equals(key)) return "owners";
             if ("channel".equals(key)) return "Channel";
+            if ("refresh".equals(key)) return "Refresh";
+            if ("open_profile".equals(key)) return "Profile";
+            if ("tap_hint".equals(key)) return "Tap to open";
         }
         return fallback;
     }

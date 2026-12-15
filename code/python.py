@@ -13,7 +13,7 @@ __id__ = "participants_channels"
 __name__ = "Participants Channels"
 __description__ = "Adds a native Channels tab to group and channel profiles showing participants' personal channels.\n\nTap a channel = open channel.\nLong press = open owner profile."
 __author__ = "@itNotMax - @MaxExteraPlugins"
-__version__ = "5.9.4"
+__version__ = "5.10.0"
 __icon__ = "MaxExteraPluginsStickers/19"
 __min_version__ = "12.10.6"
 __app_version__ = ">=12.1.1"
@@ -583,19 +583,127 @@ class AuthorChannelHelper:
         from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
         run_on_queue(flow, EXTERNAL_NETWORK_QUEUE, 1500)
 
-    def _create_card_content(self, act, title_text, message_text):
+    @staticmethod
+    def _to_jint(color: int) -> int:
+        c = int(color) & 0xFFFFFFFF
+        return c - 0x100000000 if c >= 0x80000000 else c
+
+    @classmethod
+    def _blend_argb(cls, c1: int, c2: int, ratio: float) -> int:
+        u1 = int(c1) & 0xFFFFFFFF
+        u2 = int(c2) & 0xFFFFFFFF
+        inv = 1.0 - ratio
+        r = int(((u1 >> 16) & 0xFF) * inv + ((u2 >> 16) & 0xFF) * ratio)
+        g = int(((u1 >> 8) & 0xFF) * inv + ((u2 >> 8) & 0xFF) * ratio)
+        b = int((u1 & 0xFF) * inv + (u2 & 0xFF) * ratio)
+        r = max(0, min(255, r))
+        g = max(0, min(255, g))
+        b = max(0, min(255, b))
+        return cls._to_jint(0xFF000000 | (r << 16) | (g << 8) | b)
+
+    @classmethod
+    def _with_alpha(cls, color: int, alpha: int) -> int:
+        u = int(color) & 0x00FFFFFF
+        a = max(0, min(255, int(alpha)))
+        return cls._to_jint((a << 24) | u)
+
+    @classmethod
+    def _resolve_m3_palette(cls, ctx) -> dict:
+        from android.os import Build
+        from org.telegram.ui.ActionBar import Theme
+
+        is_dark = False
         try:
-            from android.widget import LinearLayout, TextView, ImageView
+            is_dark = bool(Theme.isCurrentThemeDark())
+        except Exception:
+            pass
+
+        def sys_color(name: str, fallback: int) -> int:
+            if ctx is not None and Build.VERSION.SDK_INT >= 31:
+                try:
+                    rid = ctx.getResources().getIdentifier(name, "color", "android")
+                    if rid != 0:
+                        return cls._to_jint(int(ctx.getColor(rid)))
+                except Exception:
+                    pass
+            return cls._to_jint(fallback)
+
+        if is_dark:
+            n900 = sys_color("system_neutral1_900", 0xFF191C20)
+            n800 = sys_color("system_neutral1_800", 0xFF2E3135)
+            n1000 = sys_color("system_neutral1_1000", 0xFF0C0E12)
+            n100 = sys_color("system_neutral1_100", 0xFFE2E2E9)
+            nv200 = sys_color("system_neutral2_200", 0xFFC4C6D0)
+            return {
+                "surface": cls._blend_argb(n900, n1000, 0.55),
+                "surfaceContainer": n900,
+                "surfaceContainerHigh": cls._blend_argb(n900, n800, 0.45),
+                "primary": sys_color("system_accent1_200", 0xFFB0C6FF),
+                "onPrimary": sys_color("system_accent1_800", 0xFF002D6E),
+                "primaryContainer": sys_color("system_accent1_700", 0xFF28437F),
+                "onPrimaryContainer": sys_color("system_accent1_100", 0xFFD9E2FF),
+                "secondaryContainer": sys_color("system_accent2_700", 0xFF3E4759),
+                "onSecondaryContainer": sys_color("system_accent2_100", 0xFFDAE2F9),
+                "onSurface": n100,
+                "onSurfaceVariant": nv200,
+            }
+        else:
+            n10 = sys_color("system_neutral1_10", 0xFFFBFBFF)
+            n50 = sys_color("system_neutral1_50", 0xFFF0F1F8)
+            n100 = sys_color("system_neutral1_100", 0xFFE3E5EE)
+            n900 = sys_color("system_neutral1_900", 0xFF1A1B20)
+            nv700 = sys_color("system_neutral2_700", 0xFF45464F)
+            return {
+                "surface": cls._blend_argb(n10, n50, 0.25),
+                "surfaceContainer": n50,
+                "surfaceContainerHigh": cls._blend_argb(n50, n100, 0.50),
+                "primary": sys_color("system_accent1_600", 0xFF3E5AA9),
+                "onPrimary": cls._to_jint(0xFFFFFFFF),
+                "primaryContainer": sys_color("system_accent1_100", 0xFFD9E2FF),
+                "onPrimaryContainer": sys_color("system_accent1_900", 0xFF001945),
+                "secondaryContainer": sys_color("system_accent2_100", 0xFFDAE2F9),
+                "onSecondaryContainer": sys_color("system_accent2_900", 0xFF131C2B),
+                "onSurface": n900,
+                "onSurfaceVariant": nv700,
+            }
+
+    @classmethod
+    def _m3_shape(cls, bg_color: int, radius_dp: float):
+        from android.graphics.drawable import GradientDrawable
+        from org.telegram.messenger import AndroidUtilities
+        gd = GradientDrawable()
+        gd.setColor(cls._to_jint(bg_color))
+        gd.setCornerRadius(float(AndroidUtilities.dp(radius_dp)))
+        return gd
+
+    @classmethod
+    def _m3_ripple(cls, bg_color: int, ripple_color: int, radius_dp: float):
+        from android.content.res import ColorStateList
+        from android.graphics.drawable import GradientDrawable, RippleDrawable
+        from org.telegram.messenger import AndroidUtilities
+        r = float(AndroidUtilities.dp(radius_dp))
+        content = GradientDrawable()
+        content.setColor(cls._to_jint(bg_color))
+        content.setCornerRadius(r)
+        mask = GradientDrawable()
+        mask.setColor(cls._to_jint(0xFFFFFFFF))
+        mask.setCornerRadius(r)
+        return RippleDrawable(ColorStateList.valueOf(cls._to_jint(ripple_color)), content, mask)
+
+    def _create_card_content(self, act, title_text, message_text, pal=None):
+        try:
+            from android.widget import LinearLayout, TextView, ImageView, FrameLayout
             from android.view import Gravity
             from org.telegram.messenger import AndroidUtilities
-            from org.telegram.ui.ActionBar import Theme
 
             dp = AndroidUtilities.dp
+            if pal is None:
+                pal = self._resolve_m3_palette(act)
 
             layout = LinearLayout(act)
             layout.setOrientation(LinearLayout.VERTICAL)
             layout.setGravity(Gravity.CENTER_HORIZONTAL)
-            layout.setPadding(dp(24), dp(20), dp(24), dp(10))
+            layout.setPadding(dp(22), dp(22), dp(22), dp(10))
 
             sticker_drawable = None
             if self.icon_sticker:
@@ -603,24 +711,28 @@ class AuthorChannelHelper:
                     import client_utils as _cu
                     _csd_fn = getattr(_cu, "create_sticker_drawable", None)
                     if callable(_csd_fn):
-                        sticker_drawable = _csd_fn(self.icon_sticker, dp(120), dp(120))
+                        sticker_drawable = _csd_fn(self.icon_sticker, dp(108), dp(108))
                 except Exception:
                     pass
 
             if sticker_drawable is not None:
+                holder = FrameLayout(act)
+                holder.setBackground(self._m3_shape(pal["surfaceContainerHigh"], 24))
+                holder.setPadding(dp(14), dp(14), dp(14), dp(14))
                 iv = ImageView(act)
                 iv.setImageDrawable(sticker_drawable)
-                lp_iv = LinearLayout.LayoutParams(dp(120), dp(120))
-                lp_iv.gravity = Gravity.CENTER_HORIZONTAL
-                lp_iv.bottomMargin = dp(14)
-                layout.addView(iv, lp_iv)
+                holder.addView(iv, FrameLayout.LayoutParams(dp(108), dp(108), Gravity.CENTER))
+                lp_h = LinearLayout.LayoutParams(-2, -2)
+                lp_h.gravity = Gravity.CENTER_HORIZONTAL
+                lp_h.bottomMargin = dp(16)
+                layout.addView(holder, lp_h)
 
             if title_text:
                 tt = TextView(act)
                 tt.setText(title_text)
                 tt.setTextSize(19.0)
                 tt.setTypeface(AndroidUtilities.bold())
-                tt.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
+                tt.setTextColor(pal["onSurface"])
                 tt.setGravity(Gravity.CENTER_HORIZONTAL)
                 lp_t = LinearLayout.LayoutParams(-1, -2)
                 lp_t.bottomMargin = dp(8)
@@ -629,8 +741,8 @@ class AuthorChannelHelper:
             if message_text:
                 mt = TextView(act)
                 mt.setText(message_text)
-                mt.setTextSize(15.0)
-                mt.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
+                mt.setTextSize(14.5)
+                mt.setTextColor(pal["onSurfaceVariant"])
                 mt.setLineSpacing(float(dp(3)), 1.0)
                 mt.setGravity(Gravity.CENTER_HORIZONTAL)
                 lp_m = LinearLayout.LayoutParams(-1, -2)
@@ -653,42 +765,99 @@ class AuthorChannelHelper:
 
                 links = self._get_links()
                 url = links.get("channel_url", "https://t.me/MaxExteraPlugins")
+                pal = self._resolve_m3_palette(act)
 
-                from ui.alert import AlertDialogBuilder
-                b = AlertDialogBuilder(act)
-                content = self._create_card_content(act, self.tr("install_card_title"), self.tr("install_card_msg"))
+                from android.app import Dialog
+                from android.graphics.drawable import ColorDrawable
+                from android.view import Gravity, HapticFeedbackConstants, ViewGroup, Window
+                from android.widget import FrameLayout, LinearLayout, TextView
+                from org.telegram.messenger import AndroidUtilities
+
+                dp = AndroidUtilities.dp
+                dialog = Dialog(act)
+                dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+                card = LinearLayout(act)
+                card.setOrientation(LinearLayout.VERTICAL)
+                card.setElevation(0.0)
+                card.setBackground(self._m3_shape(pal["surfaceContainer"], 28))
+
+                content = self._create_card_content(act, self.tr("install_card_title"), self.tr("install_card_msg"), pal)
                 if content is not None:
-                    b.set_view(content)
-                else:
-                    b.set_title(self.tr("install_card_title"))
-                    b.set_message(self.tr("install_card_msg"))
+                    card.addView(content, LinearLayout.LayoutParams(-1, -2))
 
-                def on_open_channel(dialog, which):
+                btns = LinearLayout(act)
+                btns.setOrientation(LinearLayout.VERTICAL)
+                btns.setPadding(dp(20), dp(12), dp(20), dp(20))
+
+                def make_pill(label, bg_color, fg_color, on_tap, bottom_dp=8):
+                    btn = TextView(act)
+                    btn.setText(label)
+                    btn.setAllCaps(False)
+                    btn.setTextSize(14.0)
+                    btn.setTypeface(AndroidUtilities.bold())
+                    btn.setTextColor(fg_color)
+                    btn.setGravity(Gravity.CENTER)
+                    btn.setBackground(self._m3_ripple(bg_color, self._with_alpha(fg_color, 0x26), 999))
+                    btn.setPadding(dp(20), dp(12), dp(20), dp(12))
+                    btn.setClickable(True)
+                    btn.setFocusable(True)
+                    def _click(v):
+                        try:
+                            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        except Exception:
+                            pass
+                        on_tap()
+                    try:
+                        from android_utils import OnClickListener as _OCL
+                        btn.setOnClickListener(_OCL(_click))
+                    except Exception:
+                        from java import dynamic_proxy
+                        _ViewOCL = jclass("android.view.View$OnClickListener")
+                        class _FallbackOCL(dynamic_proxy(_ViewOCL)):
+                            def __init__(self, fn):
+                                super().__init__()
+                                self._fn = fn
+                            def onClick(self, v):
+                                self._fn(v)
+                        btn.setOnClickListener(_FallbackOCL(_click))
+                    lp = LinearLayout.LayoutParams(-1, -2)
+                    lp.bottomMargin = dp(bottom_dp)
+                    btns.addView(btn, lp)
+
+                def on_open_channel():
                     self._dismiss_active_dialog()
                     self.plugin.set_setting("last_prompted_version", current_ver)
                     self._open_url(url)
 
-                def on_remind_later(dialog, which):
+                def on_remind_later():
                     self._dismiss_active_dialog()
                     self.plugin.set_setting("last_prompted_version", current_ver)
 
-                def on_never_show(dialog, which):
+                def on_never_show():
                     self._dismiss_active_dialog()
                     self.plugin.set_setting("never_show_sub_prompt", True)
                     self.plugin.set_setting("last_prompted_version", current_ver)
 
-                b.set_positive_button(self.tr("open_channel_btn"), on_open_channel)
-                b.set_neutral_button(self.tr("remind_later_btn"), on_remind_later)
-                b.set_negative_button(self.tr("never_show_btn"), on_never_show)
+                make_pill(self.tr("open_channel_btn"), pal["primary"], pal["onPrimary"], on_open_channel, 8)
+                make_pill(self.tr("remind_later_btn"), pal["secondaryContainer"], pal["onSecondaryContainer"], on_remind_later, 8)
+                make_pill(self.tr("never_show_btn"), pal["surfaceContainerHigh"], pal["onSurfaceVariant"], on_never_show, 0)
 
-                def on_dismiss(builder):
-                    self.plugin.set_setting("last_prompted_version", current_ver)
-                try:
-                    b.set_on_dismiss_listener(on_dismiss)
-                except Exception:
-                    pass
+                card.addView(btns, LinearLayout.LayoutParams(-1, -2))
 
-                self._active_dialog = b.show()
+                wrapper = FrameLayout(act)
+                wrapper.setPadding(dp(20), dp(20), dp(20), dp(20))
+                wrapper.addView(card, FrameLayout.LayoutParams(-1, -2))
+
+                dialog.setContentView(wrapper)
+                dialog.setCanceledOnTouchOutside(True)
+                win = dialog.getWindow()
+                if win is not None:
+                    win.setBackgroundDrawable(ColorDrawable(0))
+                    win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+                self._active_dialog = dialog
+                dialog.show()
                 self.plugin.set_setting("last_prompted_version", current_ver)
             except Exception:
                 pass
