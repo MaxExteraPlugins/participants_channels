@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import base64
 import json
+import threading
 import zlib
 from typing import Any, List
 
@@ -13,7 +14,7 @@ __id__ = "participants_channels"
 __name__ = "Participants Channels"
 __description__ = "Adds a native Channels tab to group and channel profiles showing participants' personal channels.\n\nTap a channel = open channel.\nLong press = open owner profile."
 __author__ = "@itNotMax - @MaxExteraPlugins"
-__version__ = "5.10.0"
+__version__ = "5.10.1"
 __icon__ = "MaxExteraPluginsStickers/19"
 __min_version__ = "12.10.6"
 __app_version__ = ">=12.1.1"
@@ -922,17 +923,28 @@ class GroupChannelsTabPlugin(BasePlugin):
             pass
 
     def on_plugin_load(self):
+        self._unloaded = False
         self._author_helper = AuthorChannelHelper(self, icon_sticker=globals().get("__icon__", "MaxExteraPluginsStickers/1"))
         self._author_helper.on_load()
-        try:
-            bridge = DexBridge()
-            bridge.load()
-            self._bridge = bridge
-            self._push_settings()
-        except Exception as e:
-            self.log("participants_channels load error: " + str(e))
+
+        def _bg_load():
+            if getattr(self, "_unloaded", False):
+                return
+            try:
+                bridge = DexBridge()
+                bridge.load()
+                if getattr(self, "_unloaded", False):
+                    bridge.unload()
+                    return
+                self._bridge = bridge
+                self._push_settings()
+            except Exception as e:
+                self.log("participants_channels load error: " + str(e))
+
+        threading.Thread(target=_bg_load, daemon=True, name="PC-init").start()
 
     def on_plugin_unload(self):
+        self._unloaded = True
         if hasattr(self, "_author_helper"):
             self._author_helper.on_unload()
         try:
