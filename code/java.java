@@ -299,18 +299,33 @@ public class Main {
         public void beforeHookedMethod(MethodHookParam param) {
             try {
                 SharedMediaLayout sml = (SharedMediaLayout) param.thisObject;
-                if (smlMediaPagesField == null) {
-                    smlMediaPagesField = SharedMediaLayout.class.getDeclaredField("mediaPages");
-                    smlMediaPagesField.setAccessible(true);
+                View[] pages = getMediaPages(sml);
+                if (pages == null || pages.length == 0) {
+                    return;
                 }
-                View[] pages = (View[]) smlMediaPagesField.get(sml);
-                if (pages != null && pages.length > 0 && pages[0] != null) {
-                    if (mediaPageSelectedTypeField == null) {
-                        mediaPageSelectedTypeField = SharedMediaLayout.MediaPage.class.getDeclaredField("selectedType");
-                        mediaPageSelectedTypeField.setAccessible(true);
-                    }
-                    if (mediaPageSelectedTypeField.getInt(pages[0]) == TAB_ID) {
+                if (mediaPageSelectedTypeField == null) {
+                    mediaPageSelectedTypeField = SharedMediaLayout.MediaPage.class.getDeclaredField("selectedType");
+                    mediaPageSelectedTypeField.setAccessible(true);
+                }
+                boolean animated = param.args != null && param.args.length > 0 && Boolean.TRUE.equals(param.args[0]);
+                int a = animated ? 1 : 0;
+                if (a < pages.length && pages[a] != null) {
+                    int st = mediaPageSelectedTypeField.getInt(pages[a]);
+                    if (st == TAB_ID || st < 0) {
                         param.setResult(null);
+                        return;
+                    }
+                }
+                for (int i = 0; i < pages.length; i++) {
+                    if (pages[i] != null && mediaPageSelectedTypeField.getInt(pages[i]) == TAB_ID) {
+                        if (i == a || isOurTabActive(sml)) {
+                            param.setResult(null);
+                            return;
+                        }
+                        int safeType = (a < pages.length && pages[a] != null)
+                                ? mediaPageSelectedTypeField.getInt(pages[a]) : 0;
+                        if (safeType == TAB_ID || safeType < 0) safeType = 0;
+                        mediaPageSelectedTypeField.setInt(pages[i], safeType);
                     }
                 }
             } catch (Throwable ignored) {}
