@@ -86,6 +86,78 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class Main {
+    private static volatile java.lang.reflect.Method sMcGetChat;
+    private static volatile java.lang.reflect.Method sMcGetUser;
+    private static volatile java.lang.reflect.Method sMcGetChatFull;
+    private static volatile java.lang.reflect.Method sMcGetUserFull;
+    private static volatile java.lang.reflect.Method sMcGetInputChannel;
+    private static volatile java.lang.reflect.Method sMcGetInputUser;
+    private static volatile java.lang.reflect.Method sMsGetChat;
+    private static volatile java.lang.reflect.Method sMsGetUser;
+    private static Object getChatCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetChat == null) sMcGetChat = MessagesController.class.getMethod("getChat", Long.class);
+            return sMcGetChat.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object getUserCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetUser == null) sMcGetUser = MessagesController.class.getMethod("getUser", Long.class);
+            return sMcGetUser.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object getChatFullCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetChatFull == null) sMcGetChatFull = MessagesController.class.getMethod("getChatFull", long.class);
+            return sMcGetChatFull.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object getUserFullCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetUserFull == null) sMcGetUserFull = MessagesController.class.getMethod("getUserFull", long.class);
+            return sMcGetUserFull.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object getInputChannelCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetInputChannel == null) sMcGetInputChannel = MessagesController.class.getMethod("getInputChannel", long.class);
+            return sMcGetInputChannel.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object getInputUserCompat(MessagesController mc, long id) {
+        if (mc == null) return null;
+        try {
+            if (sMcGetInputUser == null) sMcGetInputUser = MessagesController.class.getMethod("getInputUser", long.class);
+            return sMcGetInputUser.invoke(mc, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object msGetChatCompat(MessagesStorage ms, long id) {
+        if (ms == null) return null;
+        try {
+            if (sMsGetChat == null) sMsGetChat = MessagesStorage.class.getMethod("getChat", long.class);
+            return sMsGetChat.invoke(ms, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    private static Object msGetUserCompat(MessagesStorage ms, long id) {
+        if (ms == null) return null;
+        try {
+            if (sMsGetUser == null) sMsGetUser = MessagesStorage.class.getMethod("getUser", long.class);
+            return sMsGetUser.invoke(ms, Long.valueOf(id));
+        } catch (Throwable ignored) {}
+        return null;
+    }
 
     private static final String TAG = "ParticipantsChannels";
     public static final int TAB_ID = 1077;
@@ -144,9 +216,210 @@ public class Main {
 
     private static final Set<Class<?>> hookedDelegateClasses = Collections.newSetFromMap(new ConcurrentHashMap<Class<?>, Boolean>());
 
+    private interface RespCb {
+        void onDone(Object response, Object error);
+    }
+
+    private static Object newTlCompat(String primary, String fallback) {
+        for (String n : new String[]{primary, fallback}) {
+            try { return Class.forName(n).getDeclaredConstructor().newInstance(); } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static Object getF(Object o, String name) {
+        if (o == null) return null;
+        Class<?> c = o.getClass();
+        while (c != null && c != Object.class) {
+            try { Field f = c.getDeclaredField(name); f.setAccessible(true); return f.get(o); }
+            catch (NoSuchFieldException ignored) { c = c.getSuperclass(); }
+            catch (Throwable ignored) { return null; }
+        }
+        return null;
+    }
+
+    private static void setF(Object o, String name, Object v) {
+        if (o == null) return;
+        Class<?> c = o.getClass();
+        while (c != null && c != Object.class) {
+            try { Field f = c.getDeclaredField(name); f.setAccessible(true); f.set(o, v); return; }
+            catch (NoSuchFieldException ignored) { c = c.getSuperclass(); }
+            catch (Throwable ignored) { return; }
+        }
+    }
+
+    private static int getIntF(Object o, String name) {
+        Object v = getF(o, name);
+        return v instanceof Number ? ((Number) v).intValue() : 0;
+    }
+
+    private static long getLongF(Object o, String name) {
+        Object v = getF(o, name);
+        return v instanceof Number ? ((Number) v).longValue() : 0L;
+    }
+
+    private static boolean getBoolF(Object o, String name) {
+        Object v = getF(o, name);
+        return Boolean.TRUE.equals(v);
+    }
+
+    private static String getStrF(Object o, String name) {
+        Object v = getF(o, name);
+        return v instanceof String ? (String) v : null;
+    }
+
+    private static java.util.List<?> asListF(Object o) {
+        return o instanceof java.util.List ? (java.util.List<?>) o : null;
+    }
+
+    private static boolean chatBoolCompat(String methodName, Object chat) {
+        if (chat == null) return false;
+        try {
+            for (Method m : ChatObject.class.getMethods()) {
+                if (methodName.equals(m.getName()) && m.getParameterTypes().length == 1
+                        && java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                        && m.getParameterTypes()[0].isInstance(chat)) {
+                    return Boolean.TRUE.equals(m.invoke(null, chat));
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static void putOneCompat(Object mc, String name, Object obj, boolean fromCache) {
+        if (mc == null || obj == null) return;
+        try {
+            for (Method m : mc.getClass().getMethods()) {
+                if (name.equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0].isInstance(obj)
+                        && (m.getParameterTypes()[1] == boolean.class || m.getParameterTypes()[1] == Boolean.class)) {
+                    m.invoke(mc, obj, Boolean.valueOf(fromCache));
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static Object getInputUserCompat(Object mc, Object arg) {
+        if (mc == null || arg == null) return null;
+        try {
+            for (Method m : mc.getClass().getMethods()) {
+                if ("getInputUser".equals(m.getName()) && m.getParameterTypes().length == 1
+                        && m.getParameterTypes()[0].isInstance(arg)) {
+                    return m.invoke(mc, arg);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void sendReqCompat(int account, Object req, final RespCb cb) {
+        try {
+            ConnectionsManager cm = ConnectionsManager.getInstance(account);
+            Class<?> rdCls = Class.forName("org.telegram.tgnet.RequestDelegate");
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    rdCls.getClassLoader(),
+                    new Class<?>[]{rdCls},
+                    (prx, method, args) -> {
+                        if ("run".equals(method.getName()) && args != null && args.length == 2) {
+                            cb.onDone(args[0], args[1]);
+                        }
+                        return null;
+                    }
+            );
+            for (Method m : cm.getClass().getMethods()) {
+                if ("sendRequest".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[1] == rdCls) {
+                    m.invoke(cm, req, proxy);
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "sendReqCompat err", t);
+        }
+    }
+
+    private static Object newInputChannelCompat(long cid, long hash) {
+        Object inp = newTlCompat("org.telegram.tlgen.TLGen_InputChannel_inputChannel", "org.telegram.tgnet.TLRPC$TL_inputChannel");
+        if (inp != null) {
+            setF(inp, "channel_id", Long.valueOf(cid));
+            setF(inp, "access_hash", Long.valueOf(hash));
+        }
+        return inp;
+    }
+
+    private static Object newInputPeerChannelCompat(long cid, long hash) {
+        Object inp = newTlCompat("org.telegram.tlgen.TLGen_InputPeer_inputPeerChannel", "org.telegram.tgnet.TLRPC$TL_inputPeerChannel");
+        if (inp != null) {
+            setF(inp, "channel_id", Long.valueOf(cid));
+            setF(inp, "access_hash", Long.valueOf(hash));
+        }
+        return inp;
+    }
+
+    private static Object newInputPeerChatCompat(long cid) {
+        Object inp = newTlCompat("org.telegram.tlgen.TLGen_InputPeer_inputPeerChat", "org.telegram.tgnet.TLRPC$TL_inputPeerChat");
+        if (inp != null) {
+            setF(inp, "chat_id", Long.valueOf(cid));
+        }
+        return inp;
+    }
+
+    private static String userNameCompat(Object u) {
+        if (u == null) return null;
+        try {
+            for (Method m : UserObject.class.getMethods()) {
+                if ("getUserName".equals(m.getName()) && m.getParameterTypes().length == 1
+                        && java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                        && m.getParameterTypes()[0].isInstance(u)) {
+                    Object r = m.invoke(null, u);
+                    return r instanceof String ? (String) r : null;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void setAvatarInfoAccCompat(AvatarDrawable ad, int acc, Object obj) {
+        if (ad == null || obj == null) return;
+        try {
+            for (Method m : ad.getClass().getMethods()) {
+                if ("setInfo".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == int.class
+                        && m.getParameterTypes()[1].isInstance(obj)) {
+                    m.invoke(ad, Integer.valueOf(acc), obj);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static ImageLocation imgLocCompat(String methodName, Object obj, int type) {
+        if (obj == null) return null;
+        try {
+            for (Method m : ImageLocation.class.getMethods()) {
+                if (methodName.equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0].isInstance(obj) && m.getParameterTypes()[1] == int.class) {
+                    return (ImageLocation) m.invoke(null, obj, Integer.valueOf(type));
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Object makeChannelParticipantsReq(MessagesController mc, long scanTargetId, String filterPrimary, String filterFallback, int limit, int offset) {
+        Object req = newTlCompat("org.telegram.tlgen.TLMethod_channels_getParticipants", "org.telegram.tgnet.TLRPC$TL_channels_getParticipants");
+        if (req == null) return null;
+        setF(req, "channel", getInputChannelCompat(mc, scanTargetId));
+        setF(req, "filter", newTlCompat(filterPrimary, filterFallback));
+        setF(req, "limit", Integer.valueOf(limit));
+        setF(req, "offset", Integer.valueOf(offset));
+        return req;
+    }
+
     public static class ChannelEntry {
         public long channelId;
-        public TLRPC.Chat chat;
+        public Object chat;
         public final List<Long> ownerUids = new CopyOnWriteArrayList<>();
         public int subscribersCount;
     }
@@ -252,11 +525,11 @@ public class Main {
 
                 int account = getAccount(sml);
                 MessagesController mc = MessagesController.getInstance(account);
-                TLRPC.Chat chat = mc.getChat(-dialogId);
+                Object chat = getChatCompat(mc, -dialogId);
                 if (chat == null) return;
 
-                boolean isChannel = ChatObject.isChannel(chat) && !chat.megagroup;
-                boolean hasAdminInChannel = chat.creator || ChatObject.hasAdminRights(chat) || chat.admin_rights != null;
+                boolean isChannel = chatBoolCompat("isChannel", chat) && !getBoolF(chat, "megagroup");
+                boolean hasAdminInChannel = getBoolF(chat, "creator") || chatBoolCompat("hasAdminRights", chat) || getF(chat, "admin_rights") != null;
 
                 if (isChannel && !hasAdminInChannel) {
                     return;
@@ -931,9 +1204,9 @@ public class Main {
             headerRow.addView(countBadge, LayoutHelper.createLinear(-2, -2));
             root.addView(headerRow, LayoutHelper.createLinear(-1, -2, 0, 0, 0, 4));
 
-            if (entry.chat != null && !TextUtils.isEmpty(entry.chat.title)) {
+            if (entry.chat != null && !TextUtils.isEmpty(getStrF(entry.chat, "title"))) {
                 TextView subTv = new TextView(ctx);
-                subTv.setText(entry.chat.title);
+                subTv.setText(getStrF(entry.chat, "title"));
                 subTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
                 subTv.setTextColor(pal.onSurfaceVariant);
                 subTv.setSingleLine(true);
@@ -957,9 +1230,10 @@ public class Main {
 
             for (int i = 0; i < total; i++) {
                 final long uid = entry.ownerUids.get(i);
-                TLRPC.User u = mc.getUser(uid);
-                String name = u != null ? UserObject.getUserName(u) : String.valueOf(uid);
-                String username = (u != null && !TextUtils.isEmpty(u.username)) ? ("@" + u.username) : null;
+                Object u = getUserCompat(mc, uid);
+                String name = u != null ? userNameCompat(u) : String.valueOf(uid);
+                String uNameRaw = getStrF(u, "username");
+                String username = (u != null && !TextUtils.isEmpty(uNameRaw)) ? ("@" + uNameRaw) : null;
 
                 float topR = (i == 0) ? 20f : 6f;
                 float botR = (i == total - 1) ? 20f : 6f;
@@ -978,8 +1252,8 @@ public class Main {
                 avatar.setRoundRadius(AndroidUtilities.dp(20));
                 AvatarDrawable ad = new AvatarDrawable();
                 if (u != null) {
-                    ad.setInfo(account, u);
-                    avatar.setImage(ImageLocation.getForUser(u, ImageLocation.TYPE_SMALL), "50_50", ad, u);
+                    setAvatarInfoAccCompat(ad, account, u);
+                    avatar.setImage(imgLocCompat("getForUser", u, ImageLocation.TYPE_SMALL), "50_50", ad, u);
                 } else {
                     ad.setInfo(uid, name, null);
                     avatar.setImageDrawable(ad);
@@ -1345,10 +1619,10 @@ public class Main {
             vh.card.setBackground(createM3Ripple(pal.surfaceContainer, rowRipple, topR, botR, 0));
 
             AvatarDrawable avatarDrawable = new AvatarDrawable();
-            avatarDrawable.setInfo(layout.account, entry.chat);
-            vh.avatarView.setImage(ImageLocation.getForChat(entry.chat, ImageLocation.TYPE_SMALL), "50_50", avatarDrawable, entry.chat);
+            setAvatarInfoAccCompat(avatarDrawable, layout.account, entry.chat);
+            vh.avatarView.setImage(imgLocCompat("getForChat", entry.chat, ImageLocation.TYPE_SMALL), "50_50", avatarDrawable, entry.chat);
 
-            vh.titleView.setText(entry.chat.title != null ? entry.chat.title : "");
+            vh.titleView.setText(getStrF(entry.chat, "title") != null ? getStrF(entry.chat, "title") : "");
             vh.titleView.setTextColor(pal.onSurface);
 
             String subsText = entry.subscribersCount > 0
@@ -1364,7 +1638,7 @@ public class Main {
                 final MessagesController mc = MessagesController.getInstance(layout.account);
                 if (entry.ownerUids.size() == 1) {
                     final long ownerUid = entry.ownerUids.get(0);
-                    TLRPC.User owner = mc.getUser(ownerUid);
+                    Object owner = getUserCompat(mc, ownerUid);
                     if (owner == null && loadingOwners.add(ownerUid)) {
                         final int bindPos = position;
                         final int acc = layout.account;
@@ -1372,9 +1646,9 @@ public class Main {
                             @Override
                             public void run() {
                                 try {
-                                    TLRPC.User u = MessagesStorage.getInstance(acc).getUser(ownerUid);
+                                    Object u = msGetUserCompat(MessagesStorage.getInstance(acc), ownerUid);
                                     if (u != null) {
-                                        mc.putUser(u, true);
+                                        putOneCompat(mc, "putUser", u, true);
                                         AndroidUtilities.runOnUIThread(new Runnable() {
                                             @Override
                                             public void run() {
@@ -1391,7 +1665,7 @@ public class Main {
                             }
                         });
                     }
-                    String name = owner != null ? UserObject.getUserName(owner) : null;
+                    String name = owner != null ? userNameCompat(owner) : null;
                     if (!TextUtils.isEmpty(name)) {
                         ownerLabel = name;
                     }
@@ -1464,7 +1738,7 @@ public class Main {
             if (list != null && !list.isEmpty()) {
                 boolean needsRefresh = false;
                 for (ChannelEntry e : list) {
-                    if (e.chat == null || e.chat.photo == null || e.subscribersCount <= 0) {
+                    if (e.chat == null || getF(e.chat, "photo") == null || e.subscribersCount <= 0) {
                         needsRefresh = true;
                         break;
                     }
@@ -1512,23 +1786,23 @@ public class Main {
     private static void doScan(final long dialogId, final int account) {
         final MessagesController mc = MessagesController.getInstance(account);
         long chatId = -dialogId;
-        TLRPC.Chat chat = mc.getChat(chatId);
+        Object chat = getChatCompat(mc, chatId);
         if (chat == null) return;
 
         long scanTargetId = chatId;
-        boolean isChannel = ChatObject.isChannel(chat);
+        boolean isChannel = chatBoolCompat("isChannel", chat);
 
-        if (isChannel && !chat.megagroup) {
+        if (isChannel && !getBoolF(chat, "megagroup")) {
             // Broadcast channel
-            boolean hasAdmin = chat.creator || ChatObject.hasAdminRights(chat) || chat.admin_rights != null;
+            boolean hasAdmin = getBoolF(chat, "creator") || chatBoolCompat("hasAdminRights", chat) || getF(chat, "admin_rights") != null;
             if (!hasAdmin) {
                 return;
             }
         }
 
-        TLRPC.Chat targetChat = mc.getChat(scanTargetId);
+        Object targetChat = getChatCompat(mc, scanTargetId);
         if (targetChat == null) return;
-        boolean targetIsChannel = ChatObject.isChannel(targetChat);
+        boolean targetIsChannel = chatBoolCompat("isChannel", targetChat);
 
         final Set<Long> processedUids = new HashSet<>();
 
@@ -1536,27 +1810,19 @@ public class Main {
         if (targetIsChannel) {
             final List<Long> adminUids = new ArrayList<>();
             final Object lock = new Object();
-            TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();
-            req.channel = mc.getInputChannel(scanTargetId);
-            req.filter = new TLRPC.TL_channelParticipantsAdmins();
-            req.limit = 100;
-            req.offset = 0;
-
-            ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                @Override
-                public void run(TLObject response, TLRPC.TL_error error) {
-                    if (response instanceof TLRPC.TL_channels_channelParticipants) {
-                        TLRPC.TL_channels_channelParticipants cp = (TLRPC.TL_channels_channelParticipants) response;
-                        for (int i = 0; i < cp.users.size(); i++) {
-                            TLRPC.User u = cp.users.get(i);
-                            mc.putUser(u, false);
-                            adminUids.add(u.id);
-                        }
-                    }
-                    synchronized (lock) {
-                        lock.notifyAll();
+            Object req = makeChannelParticipantsReq(mc, scanTargetId,
+                    "org.telegram.tlgen.TLGen_ChannelParticipantsFilter_channelParticipantsAdmins",
+                    "org.telegram.tgnet.TLRPC$TL_channelParticipantsAdmins", 100, 0);
+            sendReqCompat(account, req, (response, error) -> {
+                java.util.List<?> users = asListF(getF(response, "users"));
+                if (users != null) {
+                    for (Object u : users) {
+                        if (u == null) continue;
+                        putOneCompat(mc, "putUser", u, false);
+                        adminUids.add(getLongF(u, "id"));
                     }
                 }
+                synchronized (lock) { lock.notifyAll(); }
             });
 
             synchronized (lock) {
@@ -1571,11 +1837,12 @@ public class Main {
             }
         } else {
             // Regular chat participants
-            TLRPC.ChatFull cf = mc.getChatFull(scanTargetId);
-            if (cf != null && cf.participants != null && cf.participants.participants != null) {
+            Object cf = getChatFullCompat(mc, scanTargetId);
+            java.util.List<?> parts = asListF(getF(getF(cf, "participants"), "participants"));
+            if (parts != null) {
                 List<Long> regularUids = new ArrayList<>();
-                for (int i = 0; i < cf.participants.participants.size(); i++) {
-                    regularUids.add(cf.participants.participants.get(i).user_id);
+                for (Object pt : parts) {
+                    regularUids.add(getLongF(pt, "user_id"));
                 }
                 processedUids.addAll(regularUids);
                 checkUserIds(dialogId, account, regularUids);
@@ -1587,8 +1854,8 @@ public class Main {
         if (loadFromHistory) {
             boolean shouldSearchHistory = true;
             if (onlyIfHidden) {
-                TLRPC.ChatFull cf = mc.getChatFull(scanTargetId);
-                shouldSearchHistory = cf != null && cf.participants_hidden;
+                Object cf = getChatFullCompat(mc, scanTargetId);
+                shouldSearchHistory = cf != null && getBoolF(cf, "participants_hidden");
             }
             if (shouldSearchHistory) {
                 scanHistory(dialogId, scanTargetId, account, processedUids);
@@ -1604,36 +1871,22 @@ public class Main {
             final Object pageLock = new Object();
             final boolean[] endReached = new boolean[]{false};
 
-            TLRPC.TL_channels_getParticipants req = new TLRPC.TL_channels_getParticipants();
-            req.channel = mc.getInputChannel(scanTargetId);
-            try {
-                req.filter = (TLRPC.ChannelParticipantsFilter) Class.forName("org.telegram.tgnet.TLRPC$TL_channelParticipantsRecent").getDeclaredConstructor().newInstance();
-            } catch (Throwable t) {
-                req.filter = null;
-            }
-            req.limit = 200;
-            req.offset = offset;
-
-            ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                @Override
-                public void run(TLObject response, TLRPC.TL_error error) {
-                    if (response instanceof TLRPC.TL_channels_channelParticipants) {
-                        TLRPC.TL_channels_channelParticipants cp = (TLRPC.TL_channels_channelParticipants) response;
-                        for (int i = 0; i < cp.users.size(); i++) {
-                            TLRPC.User u = cp.users.get(i);
-                            mc.putUser(u, false);
-                            pageUids.add(u.id);
-                        }
-                        if (cp.users.size() < 200) {
-                            endReached[0] = true;
-                        }
-                    } else {
-                        endReached[0] = true;
+            Object req = makeChannelParticipantsReq(mc, scanTargetId,
+                    "org.telegram.tlgen.TLGen_ChannelParticipantsFilter_channelParticipantsRecent",
+                    "org.telegram.tgnet.TLRPC$TL_channelParticipantsRecent", 200, offset);
+            sendReqCompat(account, req, (response, error) -> {
+                java.util.List<?> users = asListF(getF(response, "users"));
+                if (users != null) {
+                    for (Object u : users) {
+                        if (u == null) continue;
+                        putOneCompat(mc, "putUser", u, false);
+                        pageUids.add(getLongF(u, "id"));
                     }
-                    synchronized (pageLock) {
-                        pageLock.notifyAll();
-                    }
+                    if (users.size() < 200) endReached[0] = true;
+                } else {
+                    endReached[0] = true;
                 }
+                synchronized (pageLock) { pageLock.notifyAll(); }
             });
 
             synchronized (pageLock) {
@@ -1671,8 +1924,8 @@ public class Main {
         final MessagesController mc = MessagesController.getInstance(account);
         List<ChannelEntry> needChatRefresh = new ArrayList<>();
         for (ChannelEntry e : list) {
-            if (e.chat == null || e.chat.photo == null || e.subscribersCount <= 0) {
-                if (e.chat != null && e.chat.access_hash != 0) {
+            if (e.chat == null || getF(e.chat, "photo") == null || e.subscribersCount <= 0) {
+                if (e.chat != null && getLongF(e.chat, "access_hash") != 0) {
                     needChatRefresh.add(e);
                 }
             }
@@ -1683,51 +1936,38 @@ public class Main {
         for (int start = 0; start < needChatRefresh.size() && loaded; start += 50) {
             int end = Math.min(start + 50, needChatRefresh.size());
             List<ChannelEntry> batch = needChatRefresh.subList(start, end);
-            org.telegram.tgnet.TLObject req;
-            try {
-                Class<?> cls = Class.forName("org.telegram.tgnet.TLRPC$TL_channels_getChannels");
-                req = (org.telegram.tgnet.TLObject) cls.getDeclaredConstructor().newInstance();
-                @SuppressWarnings("unchecked")
-                java.util.ArrayList<TLRPC.InputChannel> idList = (java.util.ArrayList<TLRPC.InputChannel>) cls.getField("id").get(req);
-                for (ChannelEntry e : batch) {
-                    TLRPC.TL_inputChannel inp = new TLRPC.TL_inputChannel();
-                    inp.channel_id = e.channelId;
-                    inp.access_hash = e.chat.access_hash;
-                    idList.add(inp);
-                }
-            } catch (Throwable t) {
-                Log.e(TAG, "Failed to build TL_channels_getChannels", t);
+            Object req = newTlCompat("org.telegram.tlgen.TLMethod_channels_getChannels", "org.telegram.tgnet.TLRPC$TL_channels_getChannels");
+            @SuppressWarnings({"rawtypes", "unchecked"})
+            java.util.List idList = (java.util.List) getF(req, "id");
+            if (req == null || idList == null) {
+                Log.e(TAG, "Failed to build TL_channels_getChannels");
                 break;
             }
-
+            for (ChannelEntry e : batch) {
+                Object inp = newInputChannelCompat(e.channelId, getLongF(e.chat, "access_hash"));
+                if (inp != null) idList.add(inp);
+            }
             final Object lock = new Object();
             final boolean[] changed = new boolean[]{false};
-            ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                @Override
-                public void run(TLObject response, TLRPC.TL_error error) {
-                    if (response instanceof TLRPC.messages_Chats) {
-                        TLRPC.messages_Chats res = (TLRPC.messages_Chats) response;
-                        if (res.chats != null) {
-                            for (int i = 0; i < res.chats.size(); i++) {
-                                TLRPC.Chat c = res.chats.get(i);
-                                mc.putChat(c, false);
-                                for (ChannelEntry entry : list) {
-                                    if (entry.channelId == c.id) {
-                                        entry.chat = c;
-                                        if (c.participants_count > entry.subscribersCount) {
-                                            entry.subscribersCount = c.participants_count;
-                                        }
-                                        changed[0] = true;
-                                        break;
-                                    }
-                                }
+            sendReqCompat(account, req, (response, error) -> {
+                java.util.List<?> chats = asListF(getF(response, "chats"));
+                if (chats != null) {
+                    for (Object c : chats) {
+                        if (c == null) continue;
+                        putOneCompat(mc, "putChat", c, false);
+                        long cid = getLongF(c, "id");
+                        int pc = getIntF(c, "participants_count");
+                        for (ChannelEntry entry : list) {
+                            if (entry.channelId == cid) {
+                                entry.chat = c;
+                                if (pc > entry.subscribersCount) entry.subscribersCount = pc;
+                                changed[0] = true;
+                                break;
                             }
                         }
                     }
-                    synchronized (lock) {
-                        lock.notifyAll();
-                    }
                 }
+                synchronized (lock) { lock.notifyAll(); }
             });
 
             synchronized (lock) {
@@ -1747,40 +1987,31 @@ public class Main {
         int fullChecked = 0;
         for (final ChannelEntry e : list) {
             if (!loaded || fullChecked >= 25) break;
-            if (e.subscribersCount > 0 || e.chat == null || e.chat.access_hash == 0) continue;
+            if (e.subscribersCount > 0 || e.chat == null || getLongF(e.chat, "access_hash") == 0) continue;
             fullChecked++;
 
-            TLRPC.TL_channels_getFullChannel req = new TLRPC.TL_channels_getFullChannel();
-            TLRPC.TL_inputChannel inp = new TLRPC.TL_inputChannel();
-            inp.channel_id = e.channelId;
-            inp.access_hash = e.chat.access_hash;
-            req.channel = inp;
+            Object req = newTlCompat("org.telegram.tlgen.TLMethod_channels_getFullChannel", "org.telegram.tgnet.TLRPC$TL_channels_getFullChannel");
+            Object inp = newInputChannelCompat(e.channelId, getLongF(e.chat, "access_hash"));
+            if (req == null || inp == null) continue;
+            setF(req, "channel", inp);
 
             final Object lock = new Object();
             final boolean[] changed = new boolean[]{false};
-            ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                @Override
-                public void run(TLObject response, TLRPC.TL_error error) {
-                    if (response instanceof TLRPC.TL_messages_chatFull) {
-                        TLRPC.TL_messages_chatFull mcf = (TLRPC.TL_messages_chatFull) response;
-                        if (mcf.chats != null) {
-                            for (int i = 0; i < mcf.chats.size(); i++) {
-                                TLRPC.Chat c = mcf.chats.get(i);
-                                mc.putChat(c, false);
-                                if (c.id == e.channelId) {
-                                    e.chat = c;
-                                }
-                            }
-                        }
-                        if (mcf.full_chat != null && mcf.full_chat.participants_count > 0) {
-                            e.subscribersCount = mcf.full_chat.participants_count;
-                            changed[0] = true;
-                        }
-                    }
-                    synchronized (lock) {
-                        lock.notifyAll();
+            sendReqCompat(account, req, (response, error) -> {
+                java.util.List<?> chats = asListF(getF(response, "chats"));
+                if (chats != null) {
+                    for (Object c : chats) {
+                        if (c == null) continue;
+                        putOneCompat(mc, "putChat", c, false);
+                        if (getLongF(c, "id") == e.channelId) e.chat = c;
                     }
                 }
+                int fpc = getIntF(getF(response, "full_chat"), "participants_count");
+                if (fpc > 0) {
+                    e.subscribersCount = fpc;
+                    changed[0] = true;
+                }
+                synchronized (lock) { lock.notifyAll(); }
             });
 
             synchronized (lock) {
@@ -1803,7 +2034,7 @@ public class Main {
 
     private static void scanHistory(final long dialogId, final long chatId, final int account, final Set<Long> processedUids) {
         final MessagesController mc = MessagesController.getInstance(account);
-        TLRPC.Chat chat = mc.getChat(chatId);
+        Object chat = getChatCompat(mc, chatId);
         if (chat == null) return;
 
         int remaining = Math.min(historyLimit, MAX_HISTORY_LIMIT);
@@ -1811,47 +2042,39 @@ public class Main {
 
         while (remaining > 0 && loaded) {
             int batch = Math.min(remaining, 100);
-            TLRPC.TL_messages_getHistory req = new TLRPC.TL_messages_getHistory();
-            if (ChatObject.isChannel(chat)) {
-                TLRPC.TL_inputPeerChannel inp = new TLRPC.TL_inputPeerChannel();
-                inp.channel_id = chatId;
-                inp.access_hash = chat.access_hash;
-                req.peer = inp;
+            Object req = newTlCompat("org.telegram.tlgen.TLMethod_messages_getHistory", "org.telegram.tgnet.TLRPC$TL_messages_getHistory");
+            if (req == null) break;
+            if (chatBoolCompat("isChannel", chat)) {
+                setF(req, "peer", newInputPeerChannelCompat(chatId, getLongF(chat, "access_hash")));
             } else {
-                TLRPC.TL_inputPeerChat inp = new TLRPC.TL_inputPeerChat();
-                inp.chat_id = chatId;
-                req.peer = inp;
+                setF(req, "peer", newInputPeerChatCompat(chatId));
             }
-            req.limit = batch;
-            req.offset_id = offsetId;
+            setF(req, "limit", Integer.valueOf(batch));
+            setF(req, "offset_id", Integer.valueOf(offsetId));
 
             final Object histLock = new Object();
             final List<Long> histUids = new ArrayList<>();
             final int[] lastId = new int[]{0};
             final int[] msgCount = new int[]{0};
 
-            ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                @Override
-                public void run(TLObject response, TLRPC.TL_error error) {
-                    if (response instanceof TLRPC.messages_Messages) {
-                        TLRPC.messages_Messages msgs = (TLRPC.messages_Messages) response;
-                        for (int i = 0; i < msgs.users.size(); i++) {
-                            TLRPC.User u = msgs.users.get(i);
-                            mc.putUser(u, false);
-                        }
-                        for (int i = 0; i < msgs.messages.size(); i++) {
-                            TLRPC.Message m = msgs.messages.get(i);
-                            lastId[0] = m.id;
-                            if (m.from_id instanceof TLRPC.TL_peerUser) {
-                                histUids.add(((TLRPC.TL_peerUser) m.from_id).user_id);
-                            }
-                        }
-                        msgCount[0] = msgs.messages.size();
-                    }
-                    synchronized (histLock) {
-                        histLock.notifyAll();
-                    }
+            sendReqCompat(account, req, (response, error) -> {
+                java.util.List<?> users = asListF(getF(response, "users"));
+                if (users != null) {
+                    for (Object u : users) if (u != null) putOneCompat(mc, "putUser", u, false);
                 }
+                java.util.List<?> messages = asListF(getF(response, "messages"));
+                if (messages != null) {
+                    for (Object m : messages) {
+                        if (m == null) continue;
+                        lastId[0] = getIntF(m, "id");
+                        Object fromId = getF(m, "from_id");
+                        if (fromId != null && fromId.getClass().getName().toLowerCase().contains("peeruser")) {
+                            histUids.add(getLongF(fromId, "user_id"));
+                        }
+                    }
+                    msgCount[0] = messages.size();
+                }
+                synchronized (histLock) { histLock.notifyAll(); }
             });
 
             synchronized (histLock) {
@@ -1890,8 +2113,8 @@ public class Main {
             if (until != null && now < until) continue;
 
             // In-memory check: bot, deleted, support
-            TLRPC.User user = mc.getUser(uid);
-            if (user != null && (user.bot || user.deleted || user.support)) {
+            Object user = getUserCompat(mc, uid);
+            if (user != null && (getBoolF(user, "bot") || getBoolF(user, "deleted") || getBoolF(user, "support"))) {
                 noChannelUntil.put(uKey, now + 86400_000L); // 24h for bots
                 continue;
             }
@@ -1904,11 +2127,12 @@ public class Main {
             }
 
             // In-memory MessagesController UserFull
-            TLRPC.UserFull uf = mc.getUserFull(uid);
+            Object uf = getUserFullCompat(mc, uid);
             if (uf != null) {
-                if (uf.personal_channel_id > 0) {
-                    userChannelCache.put(uKey, uf.personal_channel_id);
-                    addDiscoveredChannel(dialogId, uid, uf.personal_channel_id, account);
+                long ufPcid = getLongF(uf, "personal_channel_id");
+                if (ufPcid > 0) {
+                    userChannelCache.put(uKey, ufPcid);
+                    addDiscoveredChannel(dialogId, uid, ufPcid, account);
                 } else {
                     noChannelUntil.put(uKey, now + 1800_000L); // 30m
                 }
@@ -1948,39 +2172,35 @@ public class Main {
                 }
                 final long uid = queue.remove(0);
 
-                TLRPC.InputUser inputUser = mc.getInputUser(uid);
-                if (inputUser == null || inputUser.user_id == 0) {
-                    TLRPC.User u = mc.getUser(uid);
+                Object inputUser = getInputUserCompat(mc, uid);
+                if (inputUser == null || getLongF(inputUser, "user_id") == 0) {
+                    Object u = getUserCompat(mc, uid);
                     if (u == null) {
-                        u = storage.getUser(uid);
+                        u = msGetUserCompat(storage, uid);
                         if (u != null) {
-                            mc.putUser(u, true);
-                            inputUser = mc.getInputUser(u);
+                            putOneCompat(mc, "putUser", u, true);
+                            inputUser = getInputUserCompat(mc, u);
                         }
                     }
                 }
-                if (inputUser == null || inputUser.user_id == 0) {
-                    // Cannot query without access hash, skip without poisoning cache
+                if (inputUser == null || getLongF(inputUser, "user_id") == 0) {
                     continue;
                 }
 
                 inflight.incrementAndGet();
 
-                TLRPC.TL_users_getFullUser req = new TLRPC.TL_users_getFullUser();
-                req.id = inputUser;
+                Object req = newTlCompat("org.telegram.tlgen.TLMethod_users_getFullUser", "org.telegram.tgnet.TLRPC$TL_users_getFullUser");
+                if (req == null) { inflight.decrementAndGet(); continue; }
+                setF(req, "id", inputUser);
 
-                ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                    @Override
-                    public void run(TLObject response, TLRPC.TL_error error) {
+                sendReqCompat(account, req, (response, error) -> {
                         try {
-                            if (response instanceof TLRPC.TL_users_userFull) {
-                                TLRPC.TL_users_userFull ufull = (TLRPC.TL_users_userFull) response;
-                                if (ufull.chats != null) {
-                                    for (int i = 0; i < ufull.chats.size(); i++) {
-                                        mc.putChat(ufull.chats.get(i), false);
-                                    }
+                            if (response != null && response.getClass().getName().toLowerCase().contains("userfull")) {
+                                java.util.List<?> chats = asListF(getF(response, "chats"));
+                                if (chats != null) {
+                                    for (Object c : chats) putOneCompat(mc, "putChat", c, false);
                                 }
-                                long pcid = ufull.full_user != null ? ufull.full_user.personal_channel_id : 0;
+                                long pcid = getLongF(getF(response, "full_user"), "personal_channel_id");
                                 if (pcid > 0) {
                                     userChannelCache.put(userKey(account, uid), pcid);
                                     addDiscoveredChannel(dialogId, uid, pcid, account);
@@ -1988,7 +2208,8 @@ public class Main {
                                     noChannelUntil.put(userKey(account, uid), SystemClock.elapsedRealtime() + 1800_000L);
                                 }
                             } else if (error != null) {
-                                String text = error.text != null ? error.text : "";
+                                String text = getStrF(error, "text");
+                                if (text == null) text = "";
                                 if (text.startsWith("FLOOD_WAIT_")) {
                                     try {
                                         int sec = Integer.parseInt(text.replace("FLOOD_WAIT_", ""));
@@ -2006,7 +2227,6 @@ public class Main {
                                 doneLock.notifyAll();
                             }
                         }
-                    }
                 });
 
                 // Gentle adaptive spacing between request dispatches
@@ -2033,11 +2253,11 @@ public class Main {
         }
 
         final MessagesController mc = MessagesController.getInstance(account);
-        TLRPC.Chat freshChat = mc.getChat(channelId);
+        Object freshChat = getChatCompat(mc, channelId);
         if (freshChat == null) {
-            freshChat = MessagesStorage.getInstance(account).getChat(channelId);
+            freshChat = msGetChatCompat(MessagesStorage.getInstance(account), channelId);
             if (freshChat != null) {
-                mc.putChat(freshChat, true);
+                putOneCompat(mc, "putChat", freshChat, true);
             }
         }
 
@@ -2049,12 +2269,12 @@ public class Main {
                     updated = true;
                 }
                 if (freshChat != null) {
-                    if (entry.chat == null || (entry.chat.photo == null && freshChat.photo != null)) {
+                    if (entry.chat == null || (getF(entry.chat, "photo") == null && getF(freshChat, "photo") != null)) {
                         entry.chat = freshChat;
                         updated = true;
                     }
-                    if (freshChat.participants_count > entry.subscribersCount) {
-                        entry.subscribersCount = freshChat.participants_count;
+                    if (getIntF(freshChat, "participants_count") > entry.subscribersCount) {
+                        entry.subscribersCount = getIntF(freshChat, "participants_count");
                         Collections.sort(list, (a, b) -> Integer.compare(b.subscribersCount, a.subscribersCount));
                         updated = true;
                     }
@@ -2067,31 +2287,28 @@ public class Main {
             }
         }
 
-        TLRPC.Chat chat = freshChat;
+        Object chat = freshChat;
 
         if (chat == null) {
             if (!loaded || !retriedFullUserChannels.add(account + ":" + channelId)) {
                 return;
             }
             // Channel not in memory or storage, request UserFull for uid to get channel object with access_hash (at most once)
-            TLRPC.InputUser inputUser = mc.getInputUser(uid);
-            if (inputUser != null && inputUser.user_id != 0) {
-                TLRPC.TL_users_getFullUser req = new TLRPC.TL_users_getFullUser();
-                req.id = inputUser;
-                ConnectionsManager.getInstance(account).sendRequest(req, new RequestDelegate() {
-                    @Override
-                    public void run(TLObject response, TLRPC.TL_error error) {
-                        if (response instanceof TLRPC.TL_users_userFull) {
-                            TLRPC.TL_users_userFull ufull = (TLRPC.TL_users_userFull) response;
-                            if (ufull.chats != null) {
-                                for (int i = 0; i < ufull.chats.size(); i++) {
-                                    mc.putChat(ufull.chats.get(i), false);
-                                }
+            Object inputUser = getInputUserCompat(mc, uid);
+            if (inputUser != null && getLongF(inputUser, "user_id") != 0) {
+                Object req = newTlCompat("org.telegram.tlgen.TLMethod_users_getFullUser", "org.telegram.tgnet.TLRPC$TL_users_getFullUser");
+                if (req != null) {
+                    setF(req, "id", inputUser);
+                    sendReqCompat(account, req, (response, error) -> {
+                        if (response != null && response.getClass().getName().toLowerCase().contains("userfull")) {
+                            java.util.List<?> chats = asListF(getF(response, "chats"));
+                            if (chats != null) {
+                                for (Object c : chats) putOneCompat(mc, "putChat", c, false);
                             }
                             addDiscoveredChannel(dialogId, uid, channelId, account);
                         }
-                    }
-                });
+                    });
+                }
             }
             return;
         }
@@ -2100,7 +2317,7 @@ public class Main {
         entry.channelId = channelId;
         entry.chat = chat;
         entry.ownerUids.add(uid);
-        entry.subscribersCount = chat.participants_count;
+        entry.subscribersCount = getIntF(chat, "participants_count");
         list.add(entry);
 
         // Sort descending by subscribers
@@ -2380,27 +2597,29 @@ public class Main {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
                 long cid = obj.getLong("cid");
-                TLRPC.Chat chat = mc.getChat(cid);
+                Object chat = getChatCompat(mc, cid);
                 if (chat == null) {
-                    chat = storage.getChat(cid);
+                    chat = msGetChatCompat(storage, cid);
                     if (chat != null) {
-                        mc.putChat(chat, true);
+                        putOneCompat(mc, "putChat", chat, true);
                     }
                 }
                 if (chat == null && obj.has("title")) {
-                    TLRPC.TL_channel fallbackChat = new TLRPC.TL_channel();
-                    fallbackChat.id = cid;
-                    fallbackChat.access_hash = obj.optLong("access_hash", 0);
-                    fallbackChat.title = obj.optString("title", "");
-                    fallbackChat.username = obj.optString("username", "");
-                    fallbackChat.participants_count = obj.optInt("subs", 0);
-                    chat = fallbackChat;
+                    Object fallbackChat = newTlCompat("org.telegram.tlgen.TLGen_Chat_channel", "org.telegram.tgnet.TLRPC$TL_channel");
+                    if (fallbackChat != null) {
+                        setF(fallbackChat, "id", Long.valueOf(cid));
+                        setF(fallbackChat, "access_hash", Long.valueOf(obj.optLong("access_hash", 0)));
+                        setF(fallbackChat, "title", obj.optString("title", ""));
+                        setF(fallbackChat, "username", obj.optString("username", ""));
+                        setF(fallbackChat, "participants_count", Integer.valueOf(obj.optInt("subs", 0)));
+                        chat = fallbackChat;
+                    }
                 }
                 if (chat != null) {
                     ChannelEntry e = new ChannelEntry();
                     e.channelId = cid;
                     e.chat = chat;
-                    e.subscribersCount = obj.optInt("subs", chat.participants_count);
+                    e.subscribersCount = obj.optInt("subs", getIntF(chat, "participants_count"));
                     JSONArray owners = obj.optJSONArray("owners");
                     if (owners != null) {
                         for (int j = 0; j < owners.length(); j++) {
@@ -2461,9 +2680,9 @@ public class Main {
                 JSONObject obj = new JSONObject();
                 obj.put("cid", e.channelId);
                 obj.put("subs", e.subscribersCount);
-                obj.put("title", e.chat.title != null ? e.chat.title : "");
-                obj.put("username", e.chat.username != null ? e.chat.username : "");
-                obj.put("access_hash", e.chat.access_hash);
+                obj.put("title", getStrF(e.chat, "title") != null ? getStrF(e.chat, "title") : "");
+                obj.put("username", getStrF(e.chat, "username") != null ? getStrF(e.chat, "username") : "");
+                obj.put("access_hash", getLongF(e.chat, "access_hash"));
                 JSONArray owners = new JSONArray();
                 for (Long uid : e.ownerUids) {
                     owners.put(uid);
